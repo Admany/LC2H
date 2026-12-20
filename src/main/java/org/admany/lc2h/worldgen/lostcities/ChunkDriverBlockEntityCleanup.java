@@ -2,12 +2,7 @@ package org.admany.lc2h.worldgen.lostcities;
 
 import java.util.concurrent.atomic.LongAdder;
 
-/**
- * Process-wide counters for the bounded pending block-entity cleanup performed
- * after Lost Cities flushes its ChunkDriver section cache.
- */
 public final class ChunkDriverBlockEntityCleanup {
-
     private static final LongAdder POSITIONS_CHECKED = new LongAdder();
     private static final LongAdder STALE_ENTRIES_REMOVED = new LongAdder();
     private static final LongAdder FAILURES = new LongAdder();

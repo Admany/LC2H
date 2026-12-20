@@ -25,13 +25,8 @@ import java.util.function.Supplier;
 
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public abstract class MixinLostCityDebrisFix {
-
     @Shadow public IDimensionInfo provider;
 
-    /**
-     * @author Admany
-     * @reason Fix height cursor reuse + require solid support to avoid floating debris
-     */
     @Overwrite
     private void generateDebrisFromChunk(BuildingInfo info, BuildingInfo adjacentInfo, BiFunction<Integer, Integer, Float> locationFactor) {
         if (!ConfigManager.ENABLE_EXPLOSION_DEBRIS) {

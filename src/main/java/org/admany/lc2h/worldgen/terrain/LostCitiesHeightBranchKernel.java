@@ -20,16 +20,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
-/**
- * Audited branch kernel for Lost Cities' natural height query.
- *
- * Lost Cities rebuilds its private NoiseChunkOpt graph for every sampled
- * column. This kernel can reuse Minecraft's active graph after an audit; any
- * mismatch disables the shortcut for the current world.
- */
 public final class LostCitiesHeightBranchKernel {
     private static final Logger LOGGER = LogUtils.getLogger();
-    /* The shortcut is opt-in. Keep the exact Lost Cities path by default. */
+
     private static final boolean ENABLED = Boolean.parseBoolean(
         System.getProperty("lc2h.heightBranch.enabled", "false")
     );
@@ -63,7 +56,7 @@ public final class LostCitiesHeightBranchKernel {
                                           WorldGenLevel world,
                                           LostCityProfile profile,
                                           Supplier<ChunkHeightmap> exactCalculation) {
-        if (!ENABLED) {
+        if (!ENABLED || org.admany.lc2h.worldgen.Determinism.ON) {
             return exactCalculation.get();
         }
 
@@ -82,7 +75,6 @@ public final class LostCitiesHeightBranchKernel {
             if (reservation < REQUIRED_AUDITS) {
                 initialAudit = true;
             } else {
-                // Audits run at low priority and do not gate chunk generation.
                 state.branchHits.incrementAndGet();
                 return branch;
             }
@@ -95,7 +87,6 @@ public final class LostCitiesHeightBranchKernel {
         try {
             AUDITOR.execute(() -> audit(scope, state, plan, branch, exactCalculation));
         } catch (RuntimeException ignored) {
-            // A full audit queue must not delay chunk generation.
         }
         state.branchHits.incrementAndGet();
         return branch;
@@ -124,7 +115,6 @@ public final class LostCitiesHeightBranchKernel {
         NaturalHeightSampler.LevelSampler sampler = NaturalHeightSampler.forLevel(world);
         int height;
         if (sampler != null) {
-            // Share the sampled centre column with the city shaper.
             height = sampler.chunkHeight(plan.sampler().chunkX(), plan.sampler().chunkZ());
         } else {
             ServerChunkCache source = world.getLevel().getChunkSource();

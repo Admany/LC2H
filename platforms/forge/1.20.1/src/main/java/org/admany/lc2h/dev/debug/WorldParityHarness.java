@@ -18,7 +18,6 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldOptions;
@@ -30,7 +29,7 @@ import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.versions.forge.ForgeVersion;
 import net.minecraftforge.registries.ForgeRegistries;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
+import org.admany.lc2h.util.runtime.Lc2hRuntimeModes;
 import org.admany.lc2h.worldgen.apply.ShadowBlockMutationApplier;
 import org.admany.lc2h.worldgen.lostcities.DeferredTreeEventHandler;
 import org.admany.lc2h.worldgen.lostcities.DeferredTreeQueue;
@@ -49,7 +48,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,7 +60,6 @@ public final class WorldParityHarness {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Gson WRITE_GSON = new Gson();
     private static final String MATRIX_ID = WorldParityLegacyArtifacts.ACTIVE_MATRIX_ID;
-    private static final int MAX_MISMATCH_SAMPLES = Math.max(32, Integer.getInteger("lc2h.worldparity.sampleLimit", 256));
     private static final int REPRESENTATIVE_SAMPLE_LIMIT = Math.max(20, Integer.getInteger("lc2h.worldparity.representativeSampleLimit", 20));
     private static final int CHUNK_REPRESENTATIVE_LIMIT = Math.max(REPRESENTATIVE_SAMPLE_LIMIT, Integer.getInteger("lc2h.worldparity.chunkRepresentativeLimit", 64));
     private static final int EXPORT_SETTLE_MAX_CYCLES = Math.max(1, Integer.getInteger("lc2h.worldparity.exportSettleCycles", 8));
@@ -122,19 +119,6 @@ public final class WorldParityHarness {
                 centerChunk.chunkZ() + offset[1]
             ));
         }
-    }
-
-    public static ExportSummary exportWorld(MinecraftServer server,
-                                            ServerLevel level,
-                                            IDimensionInfo provider,
-                                            String role,
-                                            Collection<ChunkCoord> coords,
-                                            Path outputFile) throws IOException {
-        ExportCapture capture = beginExport(server, level, provider, role, coords);
-        while (capture.hasRemaining()) {
-            capture.captureNext();
-        }
-        return finishExport(capture, outputFile);
     }
 
     public static ExportCapture beginExport(MinecraftServer server,
@@ -516,7 +500,7 @@ public final class WorldParityHarness {
         snapshot.maxBuildY = level.getMaxBuildHeight() - 1;
         snapshot.totalBlocks = (long) (snapshot.maxBuildY - snapshot.minBuildY + 1) * 16L * 16L;
         settleChunkForParityCapture(level, coord);
-        // Read the primed FULL chunk; getChunkNow only exposes ticking chunks.
+
         LevelChunk chunk = level.getChunk(coord.chunkX(), coord.chunkZ());
         snapshot.present = chunk != null;
         if (chunk == null) {
@@ -713,13 +697,6 @@ public final class WorldParityHarness {
         return cells;
     }
 
-    /**
-     * Captures real air counts separately from the sparse block list.  The
-     * parity export intentionally omits empty cells, so counting air in that
-     * list would always under-report the open underground volume.  Keep this
-     * scan aligned with ChunkDebugExporter: profile ground level minus the
-     * previous 64 blocks, which is the window used by the cutoff/hole reports.
-     */
     private static UndergroundScan captureUndergroundScan(ServerLevel level,
                                                           IDimensionInfo provider,
                                                           ChunkCoord coord,

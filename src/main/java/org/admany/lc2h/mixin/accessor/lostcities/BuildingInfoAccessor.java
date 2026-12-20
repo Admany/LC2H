@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 @Mixin(value = BuildingInfo.class, remap = false)
 public interface BuildingInfoAccessor {
-
     @Accessor("coord")
     ChunkCoord lc2h$getCoord();
 

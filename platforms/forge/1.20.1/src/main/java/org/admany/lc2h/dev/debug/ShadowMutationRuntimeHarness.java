@@ -40,7 +40,6 @@ import java.util.Locale;
 import java.lang.reflect.Method;
 
 public final class ShadowMutationRuntimeHarness {
-
     public record ScenarioResult(String scenario, boolean success, int drainCycles, List<String> details) {
         public String summary() {
             return "scenario=" + scenario + " success=" + success + " drainCycles=" + drainCycles + " details=" + String.join(" | ", details);
@@ -104,7 +103,6 @@ public final class ShadowMutationRuntimeHarness {
         add(plans, level, txId, gravelPos, Blocks.GRAVEL.defaultBlockState());
         add(plans, level, txId, powderPos, Blocks.WHITE_CONCRETE_POWDER.defaultBlockState());
 
-        // Force multiple bounded apply cycles instead of one giant instant pass.
         for (int dx = -4; dx <= 23; dx++) {
             for (int dz = 3; dz <= 5; dz++) {
                 for (int dy = -2; dy <= 2; dy++) {
@@ -358,11 +356,10 @@ public final class ShadowMutationRuntimeHarness {
             details);
     }
 
-    /** Exercise the vanilla tree mixin on an integrated server seam. */
     private static ScenarioResult runVanillaTree(ServerLevel level, BlockPos anchor) {
         TreeCompatTracker.refreshRuntimeAvailability();
         List<String> details = new ArrayList<>();
-        // Clear captures left by spawn preparation so this test is isolated.
+
         DeferredTreeQueue.clearDimension(level);
         Registry<ConfiguredFeature<?, ?>> configuredFeatures;
         try {
@@ -399,7 +396,6 @@ public final class ShadowMutationRuntimeHarness {
                 List.of("vanilla oak feature placement failed: " + t.getClass().getSimpleName() + ": " + t.getMessage()));
         }
 
-        // Replay through the production queue and applier.
         DeferredTreeQueue.promoteReadyLoaded(level, 128);
         int replayCycles = DeferredTreeEventHandler.forceReplayReadyForDebug(level.getServer(), 64, 16_384);
         int applyCycles = ShadowBlockMutationApplier.forceDrainForDebug(128);
@@ -460,8 +456,6 @@ public final class ShadowMutationRuntimeHarness {
 
         boolean oldSeamFix = ConfigManager.CITY_BLEND_TREE_SEAM_FIX;
         try {
-            // This is a test-only enablement: use the genuine capture policy to
-            // locate a city seam, then restore production configuration.
             ConfigManager.CITY_BLEND_TREE_SEAM_FIX = true;
             BlockPos origin = findCaptureOrigin(level, anchor);
             if (origin == null) {
@@ -478,8 +472,7 @@ public final class ShadowMutationRuntimeHarness {
             boolean placed = feature.place(level, level.getChunkSource().getGenerator(), RandomSource.create(level.getSeed() ^ origin.asLong()), origin);
             DeferredTreeQueue.promoteReadyLoaded(level, 64);
             int replayCycles = DeferredTreeEventHandler.forceReplayReadyForDebug(level.getServer(), 64, 1_000_000);
-            // Tree replay goes through the normal shadow applier. Drain it before
-            // checking blocks because a replay count alone is not completion.
+
             int applyCycles = ShadowBlockMutationApplier.forceDrainForDebug(64);
             int cycles = replayCycles + applyCycles;
             long captures = TreeCompatTracker.captureCount(DeferredTreeCaptureContext.CaptureSource.MIDGARD_STRUCTURE) - capturesBefore;
@@ -500,9 +493,7 @@ public final class ShadowMutationRuntimeHarness {
 
     private static BlockPos findCaptureOrigin(ServerLevel level, BlockPos anchor) {
         int y = Math.max(level.getMinBuildHeight() + 4, anchor.getY());
-        // City seams are sparse. This runs only in the explicit dev harness,
-        // so search a meaningful city-sized window one chunk at a time rather
-        // than incorrectly treating a near-spawn miss as incompatible.
+
         for (int radius = 0; radius <= 1024; radius += 16) {
             for (int dx = -radius; dx <= radius; dx += 16) {
                 for (int dz = -radius; dz <= radius; dz += 16) {

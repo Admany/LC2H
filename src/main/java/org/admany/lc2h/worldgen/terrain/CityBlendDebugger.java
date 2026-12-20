@@ -20,9 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Explains one terrain decision using the same order as the density hook. */
 public final class CityBlendDebugger {
-
     private CityBlendDebugger() {
     }
 
@@ -38,8 +36,6 @@ public final class CityBlendDebugger {
         int chunkZ = blockZ >> 4;
         out.add("pos=" + blockX + "," + pos.getY() + "," + blockZ + " chunk=" + chunkX + "," + chunkZ);
 
-        // The recorded result is what happened during generation. The values below
-        // are a fresh lookup and can differ once caches are warm.
         String recorded = MountainCityBlendDiagnostics.recordedOutcome(level.dimension(), chunkX, chunkZ);
         out.add("=== AT GENERATION TIME: " + (recorded == null
             ? "NOT RECORDED (generated before this build, or the blender never saw this chunk)"

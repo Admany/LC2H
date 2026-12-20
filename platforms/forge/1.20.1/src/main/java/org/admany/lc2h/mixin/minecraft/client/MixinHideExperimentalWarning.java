@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 @OnlyIn(Dist.CLIENT)
 @Mixin(value = WorldOpenFlows.class, priority = 1001)
 public class MixinHideExperimentalWarning {
-
     @ModifyVariable(
             method = "doLoadLevel",
             at = @At("HEAD"),

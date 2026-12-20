@@ -7,7 +7,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class LostCityTerrainFeatureGuards {
-
     public static final long GENERATE_GUARD_MS = Long.getLong("lc2h.lostcities.generateGuardMs", 60_000L);
     public static final long GENERATE_CACHE_TTL_MS = Long.getLong(
         "lc2h.lostcities.generateCacheTtlMs",

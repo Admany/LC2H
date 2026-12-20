@@ -18,7 +18,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Pseudo
 @Mixin(targets = "com.outrightwings.growth.TreePlacer", remap = false)
 public class MixinTreePlacer {
-
     @Unique
     private static final ThreadLocal<Boolean> LC2H_CAPTURE_STARTED = ThreadLocal.withInitial(() -> false);
 

@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(value = ForgeEventHandlers.class, remap = false)
 public abstract class MixinForgeEventHandlersTodoPrimeGate {
-
     @Redirect(
         method = "onWorldTick",
         at = @At(

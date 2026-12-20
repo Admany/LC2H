@@ -11,14 +11,13 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.admany.lc2h.LC2H;
 import org.admany.lc2h.data.cache.FeatureCache;
-import org.admany.lc2h.tweaks.TweaksActorSystem;
+import org.admany.lc2h.concurrency.pipeline.TweaksActorSystem;
 import org.admany.lc2h.util.chunk.ChunkPostProcessor;
 import org.admany.lc2h.util.server.ServerTickLoad;
 import org.admany.lc2h.worldgen.apply.MainThreadChunkApplier;
 import org.admany.lc2h.worldgen.async.planner.AsyncMultiChunkPlanner;
 import org.admany.lc2h.worldgen.async.planner.PlannerBatchQueue;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
 import org.admany.lc2h.worldgen.lostcities.DeferredTreeQueue;
 import org.admany.lc2h.worldgen.seams.SeamOwnershipJournal;
 import org.admany.quantified.core.common.parallel.metrics.ParallelMetrics;
@@ -48,7 +47,6 @@ import java.util.stream.Collectors;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class Lc2hMonitorService {
-
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final DateTimeFormatter FILE_TS =
         DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneId.systemDefault());
@@ -711,7 +709,7 @@ public final class Lc2hMonitorService {
                 AsyncChunkWarmup.getCacheHits(),
                 AsyncChunkWarmup.getCacheMisses(),
                 AsyncMultiChunkPlanner.getPlannedCount(),
-                AsyncMultiChunkPlanner.getGpuDataCacheSize(),
+                0,
                 MainThreadChunkApplier.getQueueSize(),
                 MainThreadChunkApplier.getTotalAppliedCount(),
                 MainThreadChunkApplier.getTotalCulledCount(),
@@ -732,20 +730,20 @@ public final class Lc2hMonitorService {
                 chunkStats.multichunkIntegrated(),
                 chunkStats.priorityForeground(),
                 chunkStats.priorityBackground(),
-                GPUMemoryManager.getCachedEntryCount(),
-                GPUMemoryManager.getCachedBytes(),
-                GPUMemoryManager.getDiskCacheEntryCount(),
-                GPUMemoryManager.getDiskCacheBytes(),
-                GPUMemoryManager.getQuantifiedAPICacheSize(),
-                GPUMemoryManager.getDiskPromotionCount(),
+                0,
+                0L,
+                0L,
+                0L,
+                0L,
+                0L,
                 cacheStats.localEntries(),
                 cacheStats.quantifiedEntries(),
                 FeatureCache.getMemoryUsageMB(),
                 FeatureCache.isMemoryPressureHigh(),
                 schedulerStats == null ? 0L : schedulerStats.totalTasks(),
-                schedulerStats == null ? 0L : schedulerStats.gpuTasks(),
+                0L,
                 schedulerStats == null ? 0L : schedulerStats.cpuTasks(),
-                schedulerStats == null ? 0.0D : schedulerStats.gpuUtilizationRatio(),
+                0.0D,
                 parallelActive,
                 ParallelBackpressure.queued(),
                 parallel.cacheHits(),

@@ -9,13 +9,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Suppresses the noisy "Hanging entity at invalid position" error log by
- * handling invalid hanging entities early and silently discarding them.
- */
 @Mixin(HangingEntity.class)
 public abstract class MixinHangingEntityInvalidPos extends Entity {
-
     protected MixinHangingEntityInvalidPos(EntityType<?> entityType, Level level) {
         super(entityType, level);
     }
@@ -39,7 +34,6 @@ public abstract class MixinHangingEntityInvalidPos extends Entity {
             return;
         }
         if (level != null && !level.isClientSide && !survives) {
-            // Keep vanilla's discard, just skip the noisy error.
             this.discard();
             ci.cancel();
         }

@@ -18,7 +18,6 @@ import java.util.Map;
 @Pseudo
 @Mixin(targets = "dev.corgitaco.ohthetreesyoullgrow.world.level.levelgen.feature.TreeFromStructureNBTFeature", remap = false)
 public class MixinTreeFromStructureNBTFeatureMidgard {
-
     @Unique
     private static final ThreadLocal<Boolean> LC2H_CAPTURE_STARTED = ThreadLocal.withInitial(() -> false);
 

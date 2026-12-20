@@ -1,30 +1,20 @@
 package org.admany.lc2h.dev.debug;
 
-import mcjty.lostcities.config.LandscapeType;
 import mcjty.lostcities.config.LostCityProfile;
 import mcjty.lostcities.varia.ChunkCoord;
-import mcjty.lostcities.worldgen.ChunkHeightmap;
 import mcjty.lostcities.worldgen.IDimensionInfo;
 import mcjty.lostcities.worldgen.lost.BuildingInfo;
-import mcjty.lostcities.worldgen.lost.CitySphere;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.BulkSectionAccess;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
-import net.minecraft.world.level.levelgen.feature.configurations.MultifaceGrowthConfiguration;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
+import org.admany.lc2h.util.runtime.Lc2hRuntimeModes;
 import org.admany.lc2h.util.ResourceLocations;
 import org.admany.lc2h.worldgen.scope.WorldGenScope;
 
@@ -113,75 +103,6 @@ public final class PreCaptureTargetTraceRegistry {
         reset();
     }
 
-    public static void beginGenerate(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world, ChunkAccess chunk) {
-        beginPhase("terrain.generate", provider, coord, world, chunk);
-    }
-
-    public static void beginFeaturePlace(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world) {
-        beginPhase("feature.place", provider, coord, world, null);
-    }
-
-    public static void beginSpherePlace(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world) {
-        beginPhase("sphere.place", provider, coord, world, null);
-    }
-
-    public static void beginSphereGenerate(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world, ChunkAccess chunk) {
-        beginPhase("sphere.generate", provider, coord, world, chunk);
-    }
-
-    private static void beginPhase(String phase, IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world, ChunkAccess chunk) {
-        if (!isRelevantChunk(provider, coord, world, chunk)) {
-            return;
-        }
-        ChunkCoord effectiveCoord = effectiveCoord(provider, coord, world, chunk);
-        if (effectiveCoord == null) {
-            return;
-        }
-        long runId = RUN_SEQUENCE.incrementAndGet();
-        long invocation = CHUNK_INVOCATIONS
-            .computeIfAbsent(chunkKey(provider, effectiveCoord, world), ignored -> new AtomicLong())
-            .incrementAndGet();
-        TraceRun run = new TraceRun(runId, effectiveCoord, invocation);
-        run.putMeta("mode", Lc2hRuntimeModes.modeSummary());
-        run.putMeta("baselineMode", String.valueOf(Lc2hRuntimeModes.baselineMode()));
-        run.putMeta("dimension", dimensionString(resolveDimension(provider, effectiveCoord, world)));
-        run.putMeta("chunk", effectiveCoord.chunkX() + "," + effectiveCoord.chunkZ());
-        run.putMeta("targetChunk", TARGET_CHUNK_X + "," + TARGET_CHUNK_Z);
-        run.putMeta("targetPos", posString(TARGET_POS));
-        run.putMeta("lifecycleId", String.valueOf(WorldGenScope.activeLifecycleId()));
-        run.putMeta("featurePhase", phase);
-        run.putMeta("seed", safeString(() -> String.valueOf(provider == null ? 0L : provider.getSeed())));
-        run.putMeta("providerClass", provider == null ? "<null>" : provider.getClass().getName());
-        run.putMeta("terrainFeatureClass", safeString(() -> provider == null || provider.getFeature() == null ? "<null>" : provider.getFeature().getClass().getName()));
-        run.putMeta("profile", safeProfile(provider == null ? null : provider.getProfile()));
-        run.putMeta("outsideProfile", safeProfile(provider == null ? null : provider.getOutsideProfile()));
-        run.putMeta("worldStyle", safeString(() -> provider == null || provider.getWorldStyle() == null ? "unknown" : provider.getWorldStyle().getName()));
-        run.putMeta("landscape", safeLandscape(provider == null ? null : provider.getProfile()));
-        run.putMeta("chunkStatus", safeString(() -> chunk == null || chunk.getStatus() == null ? "unknown" : chunk.getStatus().toString()));
-        run.putMeta("thread", Thread.currentThread().getName());
-        run.putMeta("initialTargetState", safeState(world == null || !matchesTargetDimension(provider, effectiveCoord, world) ? null : world.getBlockState(TARGET_POS)));
-        run.putMeta("targetBiome", safeBiome(world, TARGET_POS));
-        run.putMeta("generatedAt", Instant.now().toString());
-        run.phase = phase;
-        run.event("generate-start", "worldgen entry phase=" + phase);
-        RUNS.put(runId, run);
-        CURRENT.get().push(new TraceContext(runId));
-    }
-
-    public static void recordHeightmap(ChunkCoord coord, ChunkHeightmap heightmap) {
-        TraceRun run = currentRun();
-        if (run == null || heightmap == null) {
-            return;
-        }
-        run.putMeta("heightmap.height", String.valueOf(heightmap.getHeight()));
-        run.putMeta("heightmap.min", String.valueOf(heightmap.getMinHeight()));
-        run.putMeta("heightmap.max", String.valueOf(heightmap.getMaxHeight()));
-        run.event("heightmap", "coord=" + coord.chunkX() + "," + coord.chunkZ()
-            + " height=" + heightmap.getHeight()
-            + " min=" + heightmap.getMinHeight()
-            + " max=" + heightmap.getMaxHeight());
-    }
-
     public static void recordBuildingInfo(BuildingInfo info) {
         TraceRun run = currentRun();
         if (run == null || info == null) {
@@ -201,149 +122,6 @@ public final class PreCaptureTargetTraceRegistry {
             + " sphere=" + safeString(info.getSphere()));
     }
 
-    public static void recordPath(String phase, BuildingInfo info) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.phase = phase;
-        String detail = info == null
-            ? "phase=" + phase
-            : "phase=" + phase
-                + " isCity=" + info.isCity
-                + " outsideChunk=" + info.outsideChunk
-                + " cityLevel=" + info.cityLevel
-                + " building=" + safeString(info.getBuildingType());
-        run.event("terrain-path", detail);
-    }
-
-    public static void recordFeaturePlaceContext(String featureKind,
-                                                 boolean providerPresent,
-                                                 BlockPos centerPos,
-                                                 String biomeId,
-                                                 boolean voidBiome) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.putMeta("place.kind", featureKind);
-        run.putMeta("place.providerPresent", String.valueOf(providerPresent));
-        run.putMeta("place.centerPos", posString(centerPos));
-        run.putMeta("place.centerBiome", safeString(biomeId));
-        run.putMeta("place.centerBiomeIsVoid", String.valueOf(voidBiome));
-        run.event("place-context",
-            "kind=" + featureKind
-                + " providerPresent=" + providerPresent
-                + " centerPos=" + posString(centerPos)
-                + " centerBiome=" + safeString(biomeId)
-                + " centerBiomeIsVoid=" + voidBiome);
-    }
-
-    public static void recordFeaturePlaceReturn(String featureKind, boolean result, String reason) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.putMeta("place.result", String.valueOf(result));
-        run.putMeta("place.returnReason", safeString(reason));
-        run.event("place-return",
-            "kind=" + featureKind
-                + " result=" + result
-                + " reason=" + safeString(reason));
-    }
-
-    public static void recordSphereGenerateStart(ChunkCoord coord, LostCityProfile profile) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.phase = "sphere.generate";
-        run.putMeta("sphere.profile", safeProfile(profile));
-        run.putMeta("sphere.landscape", safeLandscape(profile));
-        run.event("sphere-generate-start",
-            "coord=" + coord.chunkX() + "," + coord.chunkZ()
-                + " profile=" + safeProfile(profile)
-                + " landscape=" + safeLandscape(profile));
-    }
-
-    public static void recordSphereLookup(CitySphere sphere) {
-        TraceRun run = currentRun();
-        if (run == null || sphere == null) {
-            return;
-        }
-        run.putMeta("sphere.centerChunk", sphere.getCenter().chunkX() + "," + sphere.getCenter().chunkZ());
-        run.putMeta("sphere.centerPos", posString(sphere.getCenterPos()));
-        run.putMeta("sphere.radius", String.format(Locale.ROOT, "%.3f", sphere.getRadius()));
-        run.putMeta("sphere.enabled", String.valueOf(sphere.isEnabled()));
-        run.event("sphere-lookup",
-            "enabled=" + sphere.isEnabled()
-                + " centerChunk=" + sphere.getCenter().chunkX() + "," + sphere.getCenter().chunkZ()
-                + " centerPos=" + posString(sphere.getCenterPos())
-                + " radius=" + String.format(Locale.ROOT, "%.3f", sphere.getRadius()));
-    }
-
-    public static void recordSphereInit(CitySphere sphere) {
-        TraceRun run = currentRun();
-        if (run == null || sphere == null) {
-            return;
-        }
-        run.putMeta("sphere.glass", safeState(sphere.getGlassBlock()));
-        run.putMeta("sphere.base", safeState(sphere.getBaseBlock()));
-        run.putMeta("sphere.side", safeState(sphere.getSideBlock()));
-        run.event("sphere-init",
-            "glass=" + safeState(sphere.getGlassBlock())
-                + " base=" + safeState(sphere.getBaseBlock())
-                + " side=" + safeState(sphere.getSideBlock()));
-    }
-
-    public static void recordSphereFill(int centerx, int centery, int centerz, int radius, BlockState glass, BlockState sideBlock) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.phase = "sphere.fill";
-        int targetLocalX = TARGET_POS.getX() - (run.coord.chunkX() << 4);
-        int targetLocalZ = TARGET_POS.getZ() - (run.coord.chunkZ() << 4);
-        int dx = targetLocalX - centerx;
-        int dy = TARGET_POS.getY() - centery;
-        int dz = targetLocalZ - centerz;
-        int sqDist = dx * dx + dy * dy + dz * dz;
-        run.putMeta("sphere.fill.centerLocal", centerx + "," + centery + "," + centerz);
-        run.putMeta("sphere.fill.radius", String.valueOf(radius));
-        run.putMeta("sphere.fill.glass", safeState(glass));
-        run.putMeta("sphere.fill.side", safeState(sideBlock));
-        run.putMeta("sphere.fill.targetLocal", targetLocalX + "," + TARGET_POS.getY() + "," + targetLocalZ);
-        run.putMeta("sphere.fill.targetSqDist", String.valueOf(sqDist));
-        run.event("sphere-fill",
-            "centerLocal=" + centerx + "," + centery + "," + centerz
-                + " radius=" + radius
-                + " glass=" + safeState(glass)
-                + " side=" + safeState(sideBlock)
-                + " targetLocal=" + targetLocalX + "," + TARGET_POS.getY() + "," + targetLocalZ
-                + " targetSqDist=" + sqDist);
-    }
-
-    public static void recordTerrainCorrectionEnter(ChunkCoord coord, ChunkHeightmap heightmap) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.phase = "correctTerrainShape";
-        run.event("terrain-correction-enter",
-            "coord=" + coord.chunkX() + "," + coord.chunkZ()
-                + " height=" + (heightmap == null ? "<null>" : heightmap.getHeight()));
-    }
-
-    public static void recordTerrainCorrectionExit(ChunkCoord coord, ChunkHeightmap heightmap) {
-        TraceRun run = currentRun();
-        if (run == null) {
-            return;
-        }
-        run.event("terrain-correction-exit",
-            "coord=" + coord.chunkX() + "," + coord.chunkZ()
-                + " height=" + (heightmap == null ? "<null>" : heightmap.getHeight()));
-    }
-
     public static void recordControlFlowAltered(String stage, ChunkCoord coord, String detail) {
         TraceRun run = currentRun();
         if (run == null) {
@@ -354,99 +132,6 @@ public final class PreCaptureTargetTraceRegistry {
             "stage=" + stage
                 + " coord=" + (coord == null ? "<null>" : coord.chunkX() + "," + coord.chunkZ())
                 + (detail == null || detail.isBlank() ? "" : " " + detail));
-    }
-
-    public static void recordChunkPhaseSnapshot(String phase, String moment, ChunkAccess chunk, Throwable error) {
-        if (!enabled() || chunk == null || chunk.getPos().x != TARGET_CHUNK_X || chunk.getPos().z != TARGET_CHUNK_Z) {
-            return;
-        }
-        TraceRun run = ensureActiveRun("ambient." + phase);
-        if (run == null) {
-            return;
-        }
-        run.phase = phase;
-        String targetState = safeState(safeChunkState(chunk, TARGET_POS));
-        String chunkStatus = safeString(() -> chunk.getStatus() == null ? "unknown" : chunk.getStatus().toString());
-        run.putMeta("phase." + phase + "." + moment + ".targetState", targetState);
-        run.putMeta("phase." + phase + "." + moment + ".chunkStatus", chunkStatus);
-        if (error != null) {
-            run.putMeta("phase." + phase + "." + moment + ".error", error.getClass().getName());
-        }
-        run.event("phase-snapshot",
-            "phase=" + phase
-                + " moment=" + moment
-                + " targetState=" + targetState
-                + " chunkStatus=" + chunkStatus
-                + (error == null ? "" : " error=" + error.getClass().getName() + ":" + safeString(error.getMessage())));
-    }
-
-    public static boolean shouldTraceAmbientChunk(WorldGenLevel world, ChunkAccess chunk) {
-        if (!enabled() || world == null || chunk == null || world.getLevel() == null) {
-            return false;
-        }
-        return matchesTargetDimension(null, new ChunkCoord(world.getLevel().dimension(), chunk.getPos().x, chunk.getPos().z), world)
-            && Math.abs(chunk.getPos().x - TARGET_CHUNK_X) <= effectiveChunkRadius()
-            && Math.abs(chunk.getPos().z - TARGET_CHUNK_Z) <= effectiveChunkRadius();
-    }
-
-    public static void beginAmbientChunkPhase(String phase, WorldGenLevel world, ChunkAccess chunk) {
-        if (!shouldTraceAmbientChunk(world, chunk)) {
-            return;
-        }
-        ArrayDeque<AmbientChunkContext> stack = AMBIENT_CHUNK_CONTEXT.get();
-        stack.push(new AmbientChunkContext(phase, chunk.getPos().x, chunk.getPos().z));
-    }
-
-    public static void endAmbientChunkPhase(String phase, ChunkAccess chunk) {
-        ArrayDeque<AmbientChunkContext> stack = AMBIENT_CHUNK_CONTEXT.get();
-        if (stack.isEmpty()) {
-            return;
-        }
-        AmbientChunkContext current = stack.peek();
-        if (current == null) {
-            return;
-        }
-        if (!Objects.equals(current.phase, phase)) {
-            return;
-        }
-        if (chunk != null && (current.chunkX != chunk.getPos().x || current.chunkZ != chunk.getPos().z)) {
-            return;
-        }
-        stack.pop();
-        if (stack.isEmpty()) {
-            AMBIENT_CHUNK_CONTEXT.remove();
-        }
-    }
-
-    public static void beginSectionAccessTarget(BlockPos pos) {
-        if (!enabled()) {
-            return;
-        }
-        if (!Objects.equals(pos, TARGET_POS)) {
-            PENDING_SECTION_TARGET.remove();
-            return;
-        }
-        PENDING_SECTION_TARGET.set(new PendingSectionTarget(pos, pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15));
-    }
-
-    public static boolean shouldTracePendingSectionLocal(int localX, int localY, int localZ) {
-        PendingSectionTarget pending = PENDING_SECTION_TARGET.get();
-        return pending != null
-            && pending.localX == localX
-            && pending.localY == localY
-            && pending.localZ == localZ;
-    }
-
-    public static void recordPendingSectionWrite(int localX, int localY, int localZ, BlockState oldState, BlockState newState, String caller) {
-        PendingSectionTarget pending = PENDING_SECTION_TARGET.get();
-        if (pending == null || pending.localX != localX || pending.localY != localY || pending.localZ != localZ) {
-            return;
-        }
-        try {
-            recordTargetWrite(pending.pos, oldState, newState, caller + " via " + BulkSectionAccess.class.getSimpleName());
-        } finally {
-            PENDING_SECTION_TARGET.remove();
-        }
     }
 
     public static void recordTargetWrite(BlockPos pos, BlockState oldState, BlockState newState, String caller) {
@@ -491,35 +176,6 @@ public final class PreCaptureTargetTraceRegistry {
                 + " mixinAltered=" + run.controlFlowAltered);
     }
 
-    public static void recordTargetPaletteChoice(BlockPos pos,
-                                                 String paletteKind,
-                                                 int paletteIndex,
-                                                 int gSeedBefore,
-                                                 int gSeedAfter,
-                                                 BlockState chosenState,
-                                                 String detail) {
-        if (!TRACE_WRITES || !Objects.equals(pos, TARGET_POS)) {
-            return;
-        }
-        TraceRun run = ensureActiveRun("ambient.worldgen");
-        if (run == null) {
-            return;
-        }
-        long order = GLOBAL_ORDER.incrementAndGet();
-        run.event("target-palette-choice",
-            "order=" + order
-                + " phase=" + run.phase
-                + " sourceChunk=" + currentAmbientChunkString()
-                + " kind=" + safeString(paletteKind)
-                + " index=" + paletteIndex
-                + " gSeedBefore=" + gSeedBefore
-                + " gSeedAfter=" + gSeedAfter
-                + " chosen=" + safeState(chosenState)
-                + " thread=" + Thread.currentThread().getName()
-                + (detail == null || detail.isBlank() ? "" : " detail=" + detail)
-                + " mixinAltered=" + run.controlFlowAltered);
-    }
-
     public static void recordDecorationPlacedFeatureEnter(String placedFeature,
                                                           String configuredFeature,
                                                           String featureClass,
@@ -538,20 +194,6 @@ public final class PreCaptureTargetTraceRegistry {
                 + " placedFeature=" + safeString(placedFeature)
                 + " configuredFeature=" + safeString(configuredFeature)
                 + " featureClass=" + safeString(featureClass));
-    }
-
-    public static void recordDecorationFeatureSeed(long decorationSeed, int featureIndex, int step) {
-        if (!shouldTraceDecorationSequence()) {
-            return;
-        }
-        TraceRun run = ensureActiveRun("ambient.applyBiomeDecoration.feature");
-        if (run != null) {
-            run.event("placed-feature-seed",
-                "sourceChunk=" + currentAmbientChunkString()
-                    + " decorationSeed=" + decorationSeed
-                    + " featureIndex=" + featureIndex
-                    + " step=" + step);
-        }
     }
 
     public static void recordDecorationPlacedFeatureExit(String placedFeature,
@@ -574,85 +216,6 @@ public final class PreCaptureTargetTraceRegistry {
                 + " placedFeature=" + safeString(placedFeature)
                 + " configuredFeature=" + safeString(configuredFeature)
                 + " featureClass=" + safeString(featureClass));
-    }
-
-    /**
-     * Records the vanilla multiface decision without reading or advancing its random source.
-     * This is deliberately trace-only and is active solely for the configured parity target.
-     */
-    public static void recordMultifacePlaceEnter(FeaturePlaceContext<MultifaceGrowthConfiguration> context) {
-        if (!shouldTraceDecorationSequence() || context == null) {
-            return;
-        }
-        TraceRun run = ensureActiveRun("ambient.applyBiomeDecoration.multiface");
-        if (run == null) {
-            return;
-        }
-        MultifaceGrowthConfiguration config = context.config();
-        BlockPos origin = context.origin();
-        run.phase = "applyBiomeDecoration.multiface";
-        run.event("multiface-place-enter",
-            "sourceChunk=" + currentAmbientChunkString()
-                + " origin=" + posString(origin)
-                + " originState=" + safeState(context.level().getBlockState(origin))
-                + " placeBlock=" + safeString(config == null ? null : config.placeBlock)
-                + " searchRange=" + (config == null ? "unknown" : config.searchRange)
-                + " spreadChance=" + (config == null ? "unknown" : config.chanceOfSpreading)
-                + " randomClass=" + safeString(context.random() == null ? null : context.random().getClass().getName())
-                + " randomIdentity=" + (context.random() == null ? "unknown" : System.identityHashCode(context.random())));
-    }
-
-    public static void recordMultifaceTargetAttempt(WorldGenLevel level,
-                                                    BlockPos candidate,
-                                                    BlockState candidateState,
-                                                    MultifaceGrowthConfiguration config,
-                                                    List<Direction> directions) {
-        if (!shouldTraceDecorationSequence() || level == null || config == null) {
-            return;
-        }
-        TraceRun run = ensureActiveRun("ambient.applyBiomeDecoration.multiface");
-        if (run == null) {
-            return;
-        }
-        String faces = directions == null ? "[]" : directions.stream().map(Direction::getSerializedName).collect(Collectors.joining(",", "[", "]"));
-        String supports = directions == null ? "[]" : directions.stream()
-            .map(direction -> {
-                BlockState support = level.getBlockState(candidate.relative(direction));
-                boolean allowed = config.canBePlacedOn.stream().anyMatch(holder -> holder.value() == support.getBlock());
-                return direction.getSerializedName() + ":" + safeState(support)
-                    + ":allowed=" + allowed;
-            })
-            .collect(Collectors.joining(",", "[", "]"));
-        run.phase = "applyBiomeDecoration.multiface";
-        run.event(Objects.equals(candidate, TARGET_POS) ? "multiface-target-attempt" : "multiface-candidate-attempt",
-            "sourceChunk=" + currentAmbientChunkString()
-                + " candidate=" + posString(candidate)
-                + " candidateState=" + safeState(candidateState)
-                + " targetState=" + safeState(level.getBlockState(candidate))
-                + " directions=" + faces
-                + " supports=" + supports);
-    }
-
-    public static void recordMultifaceTargetResult(BlockPos candidate, boolean result) {
-        if (!shouldTraceDecorationSequence() || candidate == null) {
-            return;
-        }
-        TraceRun run = ensureActiveRun("ambient.applyBiomeDecoration.multiface");
-        if (run != null) {
-            run.event(Objects.equals(candidate, TARGET_POS) ? "multiface-target-result" : "multiface-candidate-result",
-                "candidate=" + posString(candidate) + " result=" + result);
-        }
-    }
-
-    public static void endGenerate(WorldGenLevel world) {
-        TraceRun run = currentRun();
-        try {
-            if (run != null) {
-                run.event("generate-end", "finalTargetState=" + safeState(world == null || !matchesTargetDimension(null, run.coord, world) ? null : world.getBlockState(TARGET_POS)));
-            }
-        } finally {
-            popCurrentRun();
-        }
     }
 
     public static List<String> summaryLines() {
@@ -760,36 +323,10 @@ public final class PreCaptureTargetTraceRegistry {
             || className.equals("net.minecraft.server.level.WorldGenRegion");
     }
 
-    private static boolean isRelevantChunk(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world, ChunkAccess chunk) {
-        ChunkCoord effectiveCoord = effectiveCoord(provider, coord, world, chunk);
-        return enabled()
-            && effectiveCoord != null
-            && matchesTargetDimension(provider, effectiveCoord, world)
-            && effectiveCoord.chunkX() == TARGET_CHUNK_X
-            && effectiveCoord.chunkZ() == TARGET_CHUNK_Z;
-    }
-
-    private static boolean matchesTargetDimension(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world) {
-        ResourceKey<Level> dimension = resolveDimension(provider, coord, world);
-        return dimension != null
-            && dimension.location() != null
-            && dimension.location().equals(TARGET_DIMENSION);
-    }
-
     private static TraceRun currentRun() {
         ArrayDeque<TraceContext> stack = CURRENT.get();
         TraceContext context = stack.peek();
         return context == null ? null : RUNS.get(context.runId);
-    }
-
-    private static void popCurrentRun() {
-        ArrayDeque<TraceContext> stack = CURRENT.get();
-        if (!stack.isEmpty()) {
-            stack.pop();
-        }
-        if (stack.isEmpty()) {
-            CURRENT.remove();
-        }
     }
 
     private static TraceRun ensureActiveRun(String phase) {
@@ -882,50 +419,8 @@ public final class PreCaptureTargetTraceRegistry {
         return profile == null || profile.getName() == null ? "unknown" : profile.getName();
     }
 
-    private static String safeLandscape(LostCityProfile profile) {
-        LandscapeType type = profile == null ? null : profile.LANDSCAPE_TYPE;
-        return type == null ? "unknown" : type.name();
-    }
-
-    private static String safeBiome(WorldGenLevel world, BlockPos pos) {
-        if (world == null || pos == null) {
-            return "unknown";
-        }
-        try {
-            return biomeId(world, world.getBiome(pos));
-        } catch (Throwable ignored) {
-            return "unknown";
-        }
-    }
-
-    public static String biomeId(WorldGenLevel world, Holder<Biome> holder) {
-        if (holder == null) {
-            return "unknown";
-        }
-        ResourceKey<Biome> key = holder.unwrapKey().orElse(null);
-        if (key != null && key.location() != null) {
-            return key.location().toString();
-        }
-        if (world instanceof ServerLevel serverLevel) {
-            Registry<Biome> registry = serverLevel.registryAccess().registryOrThrow(Registries.BIOME);
-            ResourceLocation id = registry.getKey(holder.value());
-            if (id != null) {
-                return id.toString();
-            }
-        }
-        return holder.toString();
-    }
-
     private static String safeState(BlockState state) {
         return state == null ? "<null>" : state.toString();
-    }
-
-    private static BlockState safeChunkState(ChunkAccess chunk, BlockPos pos) {
-        try {
-            return chunk.getBlockState(pos);
-        } catch (Throwable ignored) {
-            return null;
-        }
     }
 
     private static String safeString(Object value) {
@@ -946,17 +441,6 @@ public final class PreCaptureTargetTraceRegistry {
 
     private static String dimensionString(ResourceKey<Level> dimension) {
         return dimension == null || dimension.location() == null ? "unknown" : dimension.location().toString();
-    }
-
-    private static ChunkCoord effectiveCoord(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world, ChunkAccess chunk) {
-        if (chunk == null && coord != null) {
-            return coord;
-        }
-        ResourceKey<Level> dimension = resolveDimension(provider, coord, world);
-        if (chunk != null) {
-            return new ChunkCoord(dimension, chunk.getPos().x, chunk.getPos().z);
-        }
-        return coord;
     }
 
     private static ResourceKey<Level> resolveDimension(IDimensionInfo provider, ChunkCoord coord, WorldGenLevel world) {

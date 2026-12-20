@@ -35,13 +35,15 @@ public abstract class MixinLostCityTerrainFeatureHeightmapCache {
     private static final LostCitiesCacheBudgetManager.CacheGroup LC2H_HEIGHTMAP_BUDGET =
         LostCitiesCacheBudgetManager.register("lc_heightmap", 2048, 256, ignored -> false);
 
-    /** Calculate a heightmap outside Lost Cities' feature monitor. */
     @Overwrite
     public ChunkHeightmap getHeightmap(ChunkCoord chunk, @Nonnull WorldGenLevel world) {
         ChunkHeightmap local = cachedHeightmaps.get(chunk);
         if (local != null) {
             LostCitiesCacheBudgetManager.recordAccess(LC2H_HEIGHTMAP_BUDGET, chunk);
-            return local;
+            if (org.admany.lc2h.worldgen.PaletteDrawProbe.ON) {
+                org.admany.lc2h.worldgen.PaletteDrawProbe.height(chunk.chunkX(), chunk.chunkZ(), local.getHeight(), "local");
+            }
+            return org.admany.lc2h.worldgen.Determinism.ON ? new ChunkHeightmap(local) : local;
         }
 
         AsyncHeightmapCoordinator.SamplePlan sample = lc2h$sample(chunk);
@@ -60,17 +62,44 @@ public abstract class MixinLostCityTerrainFeatureHeightmapCache {
             LC2H_HEIGHTMAP_BUDGET.defaultEntryBytes(),
             inserted
         );
-        return shared;
+        if (org.admany.lc2h.worldgen.PaletteDrawProbe.ON) {
+            org.admany.lc2h.worldgen.PaletteDrawProbe.height(chunk.chunkX(), chunk.chunkZ(), shared.getHeight(),
+                "shared@" + sample.sampler().chunkX() + "," + sample.sampler().chunkZ());
+        }
+        return org.admany.lc2h.worldgen.Determinism.ON ? new ChunkHeightmap(shared) : shared;
     }
 
     @Unique
     private ChunkHeightmap lc2h$calculate(AsyncHeightmapCoordinator.SamplePlan plan, WorldGenLevel world) {
         WorldGenScope.CacheScope scope = WorldGenScope.cache(provider);
-        return LostCitiesHeightBranchKernel.evaluate(scope, plan, world, profile, () -> {
+        boolean shareNativeHeight = profile.isDefault() && !Config.OPTIMIZED_HEIGHTMAP.get()
+            && world.getLevel().getChunkSource().getGenerator().getClass()
+                == net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator.class;
+        org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.LevelSampler sampler = shareNativeHeight
+            ? org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.forLevel(world) : null;
+        if (sampler != null && !org.admany.lc2h.worldgen.Determinism.ON && !org.admany.lc2h.worldgen.PaletteDrawProbe.ON) {
+            int exact = sampler.exactChunkHeight(plan.sampler().chunkX(), plan.sampler().chunkZ());
+            if (!org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.LevelSampler.failed(exact)) {
+                ChunkHeightmap result = new ChunkHeightmap(profile.LANDSCAPE_TYPE, profile.GROUNDLEVEL);
+                result.update(exact);
+                return result;
+            }
+        }
+        ChunkHeightmap heightmap = LostCitiesHeightBranchKernel.evaluate(scope, plan, world, profile, () -> {
             ChunkHeightmap result = new ChunkHeightmap(profile.LANDSCAPE_TYPE, profile.GROUNDLEVEL);
             generateHeightmap(plan.sampler().chunkX(), plan.sampler().chunkZ(), world, result);
             return result;
         });
+        if (sampler != null) {
+            sampler.publishExactChunkHeight(plan.sampler().chunkX(), plan.sampler().chunkZ(), heightmap.getHeight());
+        }
+        if (org.admany.lc2h.worldgen.PaletteDrawProbe.ON) {
+            ChunkHeightmap again = new ChunkHeightmap(profile.LANDSCAPE_TYPE, profile.GROUNDLEVEL);
+            generateHeightmap(plan.sampler().chunkX(), plan.sampler().chunkZ(), world.getLevel(), again);
+            org.admany.lc2h.worldgen.PaletteDrawProbe.heightCheck(plan.sampler().chunkX(), plan.sampler().chunkZ(),
+                heightmap.getHeight(), again.getHeight(), world.getClass().getSimpleName());
+        }
+        return heightmap;
     }
 
     @Unique
@@ -87,7 +116,7 @@ public abstract class MixinLostCityTerrainFeatureHeightmapCache {
             left = chunk.chunkZ() / size * size;
             directionX = chunk.chunkX() < 0 ? -1 : 1;
             directionZ = chunk.chunkZ() < 0 ? -1 : 1;
-            // Lost Cities 7.5.5 samples the centre of every grouped area, including size 2.
+
             if (size > 1) {
                 int offset = size / 2;
                 sampler = new ChunkCoord(

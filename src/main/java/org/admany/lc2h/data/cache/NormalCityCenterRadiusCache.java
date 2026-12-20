@@ -10,14 +10,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
-/**
- * Compact lifecycle cache for the deterministic normal-city centre test.
- * Zero means unknown and one means a tested non-centre, while positive radii
- * are stored as their raw float bits. A tile keeps the overwhelmingly common
- * negative result cheap without creating one map entry per chunk.
- */
 public final class NormalCityCenterRadiusCache {
-
     private static final int TILE_SIDE = 32;
     private static final int MAX_TILES = Math.max(256,
         Integer.getInteger("lc2h.city.normalCenterCacheTiles", 4_096));
@@ -31,7 +24,6 @@ public final class NormalCityCenterRadiusCache {
     private NormalCityCenterRadiusCache() {
     }
 
-    /** Returns NaN when this coordinate has not been classified yet. */
     public static float get(IDimensionInfo provider,
                             LostCityProfile profile,
                             int chunkX,
@@ -96,8 +88,7 @@ public final class NormalCityCenterRadiusCache {
     private static long tileKey(int chunkX, int chunkZ) {
         int tileX = Math.floorDiv(chunkX, TILE_SIDE);
         int tileZ = Math.floorDiv(chunkZ, TILE_SIDE);
-        /* Mix packed coordinates so neighbouring tiles distribute across the
-         * ConcurrentHashMap buckets. */
+
         return PackedCoordinateKey.of(tileX, tileZ);
     }
 

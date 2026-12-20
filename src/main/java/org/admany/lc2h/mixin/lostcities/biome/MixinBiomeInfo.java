@@ -10,13 +10,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Replaces Lost Cities' global, synchronised/disk-backed biome lookup with a
- * bounded world-scoped runtime cache suitable for concurrent world generation.
- */
 @Mixin(value = BiomeInfo.class, remap = false)
 public class MixinBiomeInfo {
-
     @Inject(method = "getBiomeInfo", at = @At("HEAD"), cancellable = true)
     private static void lc2h$getBiomeInfoThreadSafe(IDimensionInfo provider,
                                                      ChunkCoord coord,

@@ -1,0 +1,628 @@
+plugins {
+    id 'java-library'
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+    id 'com.gradleup.shadow' version '8.3.6'
+}
+
+apply from: file('../../../gradle/load-shared-properties.gradle')
+
+version = project.property('mod_version')
+group = project.property('mod_group_id')
+
+// Keep the platform build outputs isolated from any older NeoGradle checkout
+// that may have populated the default build directory.
+layout.buildDirectory.set(file('build-neo-gradle9'))
+
+base {
+    archivesName = 'lc2h-neoforge-26.4'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+def repoRoot = file('../../../')
+def quantifiedJar = file("${repoRoot}/libs/quantified-api-omni-${project.property('quantified_version')}.jar")
+def lostCitiesJar = file("${repoRoot}/libs/lostcities-${project.property('lostcities_version')}.jar")
+if (!quantifiedJar.isFile()) {
+    throw new GradleException("Missing Quantified API ${project.property('quantified_version')} at ${quantifiedJar}. Add the exact omni jar to libs before building.")
+}
+if (!lostCitiesJar.isFile()) {
+    throw new GradleException("Missing Lost Cities ${project.property('lostcities_version')} at ${lostCitiesJar}. Add the exact jar to libs before building.")
+}
+def generatedSources = layout.buildDirectory.dir('generated/sources/neoforge')
+def sourceRoots = [file('../../../src/main/java'), file('../../forge/1.20.1/src/main/java')]
+def neoExcludedSources = [
+    'org/admany/lc2h/compat/preview/NativeStructurePreview.java',
+    'org/admany/lc2h/mixin/forge/client/MixinForgeHooksClient.java',
+    'org/admany/lc2h/mixin/lostcities/config/MixinConfig.java',
+    'org/admany/lc2h/mixin/lostcities/spawn/MixinForgeEventHandlersBedFix.java',
+    'org/admany/lc2h/worldgen/noise/ColumnNoisePool.java',
+    'org/admany/lc2h/worldgen/noise/DensityBounds.java',
+    'org/admany/lc2h/worldgen/terrain/ShiftedDensityFunction.java',
+    'org/admany/lc2h/worldgen/noise/NoiseFillSkip.java',
+    'org/admany/lc2h/worldgen/noise/NativeNoiseHandles.java',
+    'org/admany/lc2h/worldgen/surface/SurfaceDeepSkip.java',
+    'org/admany/lc2h/worldgen/noise/AquiferSubstance.java',
+    'org/admany/lc2h/mixin/lostcities/worldgen/MixinNoiseChunkOpt.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNoiseChunkColumnReuse.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNoiseChunkFillSkip.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNoiseChunkCityDensityTransform.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNoiseBasedChunkGeneratorFillSkip.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNoiseBasedChunkGeneratorColumnReuse.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNoiseBasedAquiferAirSkip.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinBeardifierCellFilter.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinSurfaceSystemDeepSkip.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinSurfaceSystemBiomeCache.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinMaterialRuleListIndexed.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinNormalNoiseNative.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/NoiseChunkFlatCacheAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/NoiseChunkCacheOnceAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/NoiseChunkCache2DAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/NoiseBasedChunkGeneratorInvoker.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/NormalNoiseAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/PerlinNoiseAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/ImprovedNoiseAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/AquiferFluidStatusAccessor.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/BiomeManagerAccessor.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinVegetationPatchFeatureCityGuard.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinPlacedFeaturePreCaptureTrace.java',
+    'org/admany/lc2h/mixin/mods/midgard/MixinTreeFromStructureNBTFeatureMidgard.java',
+    'org/admany/lc2h/mixin/mods/midgard/MixinTreeFromStructureNBTFeatureV2Midgard.java',
+    'org/admany/lc2h/worldgen/lostcities/MidgardTreeCaptureHooks.java',
+    'org/admany/lc2h/mixin/lostcities/gui/MixinGuiLCConfigPreviewBudget.java',
+    'org/admany/lc2h/worldgen/noise/FillSkipChunk.java',
+    'org/admany/lc2h/mixin/accessor/minecraft/ChunkAccessNoiseChunkAccessor.java',
+    'org/admany/lc2h/dev/debug/ShadowMutationRuntimeHarness.java',
+    'org/admany/lc2h/dev/debug/ShadowMutationAutoRunner.java',
+    'org/admany/lc2h/worldgen/surface/SurfaceColumnPass.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinSurfaceRulesContextUpdateY.java',
+    'org/admany/lc2h/mixin/minecraft/worldgen/MixinSurfaceSequenceRuleNoIterator.java',
+    'org/admany/lc2h/worldgen/noise/ChunkZoomBiomeManager.java',
+] as Set
+
+def srgToMojmap = [
+    'm_88315_': 'render',
+    'm_5754_': 'worldGenSettingsLifecycle',
+    'm_246739_': 'isDebug',
+    'm_269260_': 'confirmWorldCreation',
+    'm_8119_': 'tick',
+    'm_7731_': 'setBlock',
+    'm_8055_': 'getBlockState',
+    'm_6425_': 'getFluidState',
+    'm_7433_': 'isStateAtPosition',
+    'm_6325_': 'getChunk',
+    'm_46819_': 'getChunk',
+    'm_6522_': 'getChunk',
+    'm_142674_': 'place',
+    'm_121945_': 'relative',
+    'm_155264_': 'create',
+    'm_207104_': 'computeSubstance',
+    'm_209215_': 'lambda$new$0',
+    'm_255037_': 'createStructures',
+    'm_226850_': 'placeInChunk',
+    'm_7898_': 'canSurvive',
+    'm_6339_': 'clearRemoved',
+    'f_188032_': 'data',
+    'f_188101_': 'storage',
+    'f_188102_': 'palette'
+]
+
+def packageReplacements = [
+    'net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext': 'org.admany.lc2h.neoforge.compat.FMLJavaModLoadingContext',
+    'net.minecraftforge.common.MinecraftForge': 'net.neoforged.neoforge.common.NeoForge',
+    'net.minecraftforge.registries.ForgeRegistries': 'org.admany.lc2h.neoforge.compat.ForgeRegistries',
+    'net.minecraftforge.registries.RegistryObject': 'net.neoforged.neoforge.registries.DeferredHolder',
+    'net.minecraftforge.client.ConfigScreenHandler': 'org.admany.lc2h.neoforge.compat.ConfigScreenHandler',
+    'net.minecraftforge.client.event.RenderGuiOverlayEvent': 'net.neoforged.neoforge.client.event.RenderGuiEvent',
+    'net.minecraftforge.event.TickEvent': 'org.admany.lc2h.neoforge.compat.TickEvent',
+    'net.minecraftforge.network.simple.SimpleChannel': 'org.admany.lc2h.neoforge.compat.network.SimpleChannel',
+    'net.minecraftforge.network.NetworkEvent': 'org.admany.lc2h.neoforge.compat.network.NetworkEvent',
+    'net.minecraftforge.network.NetworkRegistry': 'org.admany.lc2h.neoforge.compat.network.NetworkRegistry',
+    'net.minecraftforge.network.NetworkDirection': 'org.admany.lc2h.neoforge.compat.network.NetworkDirection',
+    'net.minecraftforge.network.PacketDistributor': 'org.admany.lc2h.neoforge.compat.network.PacketDistributor',
+    'net.minecraftforge.versions.forge.ForgeVersion': 'org.admany.lc2h.neoforge.compat.ForgeVersion',
+    'net.minecraft.world.level.chunk.ChunkStatus': 'net.minecraft.world.level.chunk.status.ChunkStatus',
+    'net.minecraftforge.api.distmarker': 'net.neoforged.api.distmarker',
+    'net.minecraftforge.client.event': 'net.neoforged.neoforge.client.event',
+    'net.minecraftforge.client': 'net.neoforged.neoforge.client',
+    'net.minecraftforge.common.util': 'net.neoforged.neoforge.common.util',
+    'net.minecraftforge.common': 'net.neoforged.neoforge.common',
+    'net.minecraftforge.eventbus.api': 'net.neoforged.bus.api',
+    'net.minecraftforge.event': 'net.neoforged.neoforge.event',
+    'net.minecraftforge.fml.javafmlmod': 'net.neoforged.fml.javafmlmod',
+    'net.minecraftforge.fml.event': 'net.neoforged.fml.event',
+    'net.minecraftforge.fml.loading': 'net.neoforged.fml.loading',
+    'net.minecraftforge.fml.config': 'net.neoforged.fml.config',
+    'net.minecraftforge.fml': 'net.neoforged.fml',
+    'net.minecraftforge.network': 'net.neoforged.neoforge.network',
+    'net.minecraftforge.registries': 'net.neoforged.neoforge.registries',
+    'net.minecraftforge.server': 'net.neoforged.neoforge.server',
+    'net.minecraftforge.forgespi': 'net.neoforged.neoforgespi'
+]
+
+tasks.register('prepareNeoForgeSources') {
+    group = 'build setup'
+    description = 'Copies LC2H sources into the NeoForge source set and applies loader package mappings.'
+    inputs.files(sourceRoots.collect { fileTree(it) })
+    outputs.dir(generatedSources)
+    doLast {
+        def destination = generatedSources.get().asFile
+        project.delete(destination)
+        sourceRoots.each { root ->
+            fileTree(root).matching { include '**/*.java' }.files.each { source ->
+                def relative = root.toPath().relativize(source.toPath()).toString().replace('\\', '/')
+                if (neoExcludedSources.contains(relative)) {
+                    return
+                }
+                def overrideFile = new File(projectDir, 'src/main/java/' + relative.replace('org/admany/lc2h/', 'org/admany/lc2h/neoforge/'))
+                if (overrideFile.exists()) {
+                    return
+                }
+                def output = new File(destination, relative)
+                output.parentFile.mkdirs()
+                def text = source.getText('UTF-8')
+                packageReplacements.each { from, to -> text = text.replace(from, to) }
+                srgToMojmap.each { from, to -> text = text.replace(from, to) }
+                text = text.replace('DhRoughSurfaceGenerator_forge', 'DhRoughSurfaceGenerator_neoforge')
+                // Keep the NeoForge implementation in its own namespace so a
+                // single omni jar can carry it beside the Forge classes.
+                def preservedNeoPackage = '__LC2H_NEO_PACKAGE__.'
+                text = text.replace('org.admany.lc2h.neoforge.', preservedNeoPackage)
+                text = text.replace('org.admany.lc2h', 'org.admany.lc2h.neoforge')
+                text = text.replace(preservedNeoPackage, 'org.admany.lc2h.neoforge.')
+                text = text.replace('@Mod.EventBusSubscriber', '@EventBusSubscriber')
+                text = text.replace('Mod.EventBusSubscriber.Bus.MOD', 'EventBusSubscriber.Bus.MOD')
+                text = text.replace('MinecraftForge', 'NeoForge')
+                text = text.replace('RenderGuiOverlayEvent', 'RenderGuiEvent')
+                text = text.replace('ConfigScreenHandler.ConfigScreenFactory.class', 'net.neoforged.neoforge.client.gui.IConfigScreenFactory.class')
+                text = text.replace('net.neoforged.neoforge.registries.DeferredHolder<net.minecraft.sounds.SoundEvent>', 'net.neoforged.neoforge.registries.DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent>')
+                text = text.replace('.toPath()', '')
+                text = text.replace('getCurrentBlock()', 'getCurrentState()')
+                text = text.replace('getAverageTickTime()', 'getCurrentSmoothedTickTime()')
+                text = text.replace('chunk.getStatus()', 'chunk.getPersistedStatus()')
+                text = text.replace('resident.getStatus()', 'resident.getPersistedStatus()')
+                text = text.replace('resolved.getStatus()', 'resolved.getPersistedStatus()')
+                text = text.replace('loaded.getStatus()', 'loaded.getPersistedStatus()')
+                text = text.replace('neighborChunk.getStatus()', 'neighborChunk.getPersistedStatus()')
+                text = text.replace('33 + ChunkStatus.getDistance(ChunkStatus.FEATURES)', 'net.minecraft.server.level.ChunkLevel.byStatus(ChunkStatus.FEATURES)')
+                text = text.replace('-ChunkStatus.getDistance(ChunkStatus.FEATURES)', '-(net.minecraft.server.level.ChunkLevel.byStatus(ChunkStatus.FEATURES) - 33)')
+                text = text.replace('result.left().isEmpty()', '!result.isSuccess()')
+                // Descriptor literals are not affected by Java import rewrites.
+                // NeoForge moved ChunkStatus into the status subpackage.
+                text = text.replace('net/minecraft/world/level/chunk/ChunkStatus', 'net/minecraft/world/level/chunk/status/ChunkStatus')
+                text = text.replaceAll(/@OnlyIn\([^)]*\)\s*/, '')
+                text = text.replaceAll(/import net\.(minecraftforge|neoforged)\.api\.distmarker\.OnlyIn;\s*\n/, '')
+                text = text.replace('renderBackground(gfx);', 'renderBackground(gfx, 0, 0, 0.0F);')
+                text = text.replace('super.mouseScrolled(mouseX, mouseY, delta)', 'super.mouseScrolled(mouseX, mouseY, 0.0D, delta)')
+                text = text.replace('public boolean mouseScrolled(double mouseX, double mouseY, double delta)', 'public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double delta)')
+                text = text.replace('Config.getProfileForDimension(minecraft.level.dimension())', 'Config.profileFromClient')
+                text = text.replace('event.isCancelable()', 'false')
+                text = text.replace('event.setCanceled(true);', '')
+                text = text.replace('new AABB(anchor.offset(-2, -2, -2), anchor.offset(6, 6, 6))', 'new AABB(anchor.getX() - 2, anchor.getY() - 2, anchor.getZ() - 2, anchor.getX() + 7, anchor.getY() + 7, anchor.getZ() + 7)')
+                text = text.replace('snapshot.blockEntities = captureBlockEntities(chunk);', 'snapshot.blockEntities = captureBlockEntities(level, chunk);')
+                text = text.replace('captureBlockEntities(LevelChunk chunk)', 'captureBlockEntities(ServerLevel level, LevelChunk chunk)')
+                text = text.replace('be.saveWithoutMetadata()', 'be.saveWithoutMetadata(level.registryAccess())')
+                text = text.replace('DeferredTreeSavedData::load, DeferredTreeSavedData::new, DATA_NAME', 'new SavedData.Factory<>(DeferredTreeSavedData::new, (tag, ignored) -> DeferredTreeSavedData.load(tag)), DATA_NAME')
+                if (relative.endsWith('DeferredTreeSavedData.java')) {
+                    text = text.replace('public CompoundTag save(CompoundTag tag)', 'public CompoundTag save(CompoundTag tag, net.minecraft.core.HolderLookup.Provider provider)')
+                }
+                text = text.replace('CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>>', 'CompletableFuture<ChunkResult<ChunkAccess>>')
+                text = text.replace('Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>', 'ChunkResult<ChunkAccess>')
+                text = text.replace('result.left().isPresent()', 'result.isSuccess()')
+                text = text.replace('result.right().isPresent()', '!result.isSuccess()')
+                text = text.replace('result.left().orElse(null)', 'result.orElse(null)')
+                text = text.replace('result.right().map(ChunkHolder.ChunkLoadingFailure::toString).orElse("<unknown>")', 'result.getError()')
+                if (text.contains('ChunkResult<ChunkAccess>') && !text.contains('import net.minecraft.server.level.ChunkResult;')) {
+                    text = text.replace('import net.minecraft.server.level.ChunkHolder;', 'import net.minecraft.server.level.ChunkHolder;\nimport net.minecraft.server.level.ChunkResult;')
+                }
+                if (relative.endsWith('MixinBeardifierCellFilter.java')) {
+                    text = text.replace('protected static double getBuryContribution(int dx, int dy, int dz)', 'protected static double getBuryContribution(double dx, double dy, double dz)')
+                    text = text.replace('d0 += getBuryContribution(i1, l1, j1);', 'd0 += getBuryContribution((double) i1, (double) l1 / 2.0D, (double) j1);')
+                }
+                if (relative.endsWith('MixinNoiseBasedChunkGeneratorTerrainGate.java')) {
+                    text = text.replace('fillFromNoise(Ljava/util/concurrent/Executor;Lnet/minecraft/world/level/levelgen/blending/Blender;', 'fillFromNoise(Lnet/minecraft/world/level/levelgen/blending/Blender;')
+                    text = text.replace('private void lc2h$awaitTerrainPlanBeforeNoise(Executor executor,', 'private void lc2h$awaitTerrainPlanBeforeNoise(')
+                    text = text.replace('|| executor == null || structureManager == null', '|| structureManager == null')
+                    text = text.replace('lc2h$fillWithReadyBlender(executor, readyBlender,', 'lc2h$fillWithReadyBlender(readyBlender,')
+                    text = text.replace('}, executor));', '}));')
+                    text = text.replace('return self.fillFromNoise(executor, readyBlender,', 'return self.fillFromNoise(readyBlender,')
+                    text = text.replace('private CompletableFuture<ChunkAccess> lc2h$fillWithReadyBlender(Executor executor,', 'private CompletableFuture<ChunkAccess> lc2h$fillWithReadyBlender(')
+                    text = text.replace('                executor, blender, randomState, structureManager, chunk);', '                blender, randomState, structureManager, chunk);')
+                }
+                // NeoForge ships the Lost Cities GUI with named mappings and
+                // does not consume the Forge refmap. Use the inherited
+                // Screen.render name for this loader while Forge keeps its
+                // reobfuscated render target.
+                if (relative.endsWith('MixinGuiLCConfigPreviewBudget.java')) {
+                    text = text.replace('method = "m_88315_"', 'method = "render"')
+                }
+                text = text.replace('new ResourceLocation("minecraft", "grass")', 'ResourceLocation.fromNamespaceAndPath("minecraft", "grass")')
+                text = text.replace('new ResourceLocation("minecraft", "short_grass")', 'ResourceLocation.fromNamespaceAndPath("minecraft", "short_grass")')
+                text = text.replace('new ResourceLocation(', 'ResourceLocation.parse(')
+                text = text.replace('ForgeRegistries.BLOCKS.getValue(', 'ForgeRegistries.BLOCKS.get(')
+                text = text.replace('ForgeRegistries.BLOCK_ENTITY_TYPES.getValue(', 'ForgeRegistries.BLOCK_ENTITY_TYPES.get(')
+                if (text.contains('@EventBusSubscriber') && !text.contains('import net.neoforged.fml.common.EventBusSubscriber;')) {
+                    text = text.replaceFirst(/(package [^;]+;\s*)/, '$1\nimport net.neoforged.fml.common.EventBusSubscriber;\n')
+                }
+                text = text.replace('COUNTDOWN_SOUND.isPresent()', 'COUNTDOWN_SOUND.isBound()')
+                text = text.replace('BUTTON_CLICK_SOUND.isPresent()', 'BUTTON_CLICK_SOUND.isBound()')
+                text = text.replaceAll(/\bResourceLocation\b/, 'Identifier')
+                text = text.replace('net.minecraft.Util', 'net.minecraft.util.Util')
+                text = text.replace('net.minecraft.client.renderer.RenderType', 'net.minecraft.client.renderer.rendertype.RenderType')
+                text = text.replace(', bus = EventBusSubscriber.Bus.MOD', '')
+                text = text.replace('TicketType<ChunkPos>', 'TicketType')
+                text = text.replace('.location()', '.identifier()')
+                text = text.replace('getMinBuildHeight()', 'getMinY()')
+                text = text.replace('getMaxBuildHeight()', 'getMaxY()')
+                text = text.replace('FMLEnvironment.dist', 'FMLEnvironment.getDist()')
+                text = text.replace('.serverLevel()', '.level()')
+                text = text.replace('source.hasPermission(2)', 'Commands.LEVEL_GAMEMASTERS.check(source.permissions())')
+                text = text.replace('source.hasPermission(4)', 'Commands.LEVEL_OWNERS.check(source.permissions())')
+                text = text.replace('.requires(Commands.LEVEL_GAMEMASTERS.check(source.permissions()))', '.requires(source -> Commands.LEVEL_GAMEMASTERS.check(source.permissions()))')
+                text = text.replace('.requires(source -> Commands.LEVEL_GAMEMASTERS.check(source.permissions()))', '.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))')
+                text = text.replace('.requires(source -> Commands.LEVEL_OWNERS.check(source.permissions()))', '.requires(Commands.hasPermission(Commands.LEVEL_OWNERS))')
+                text = text.replace('.requires(source -> source.hasPermission(2))', '.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))')
+                text = text.replace('.requires(source -> source.hasPermission(4))', '.requires(Commands.hasPermission(Commands.LEVEL_OWNERS))')
+                text = text.replace('player.getServer()', 'player.level().getServer()')
+                text = text.replace('event.getEntity().getServer()', 'event.getEntity().level().getServer()')
+                text = text.replace('addRegionTicket(', 'addTicketWithRadius(')
+                text = text.replace('removeRegionTicket(', 'removeTicketWithRadius(')
+                text = text.replaceAll(/(addTicketWithRadius|removeTicketWithRadius)\((\w+), (\w+), ([^,]+), (\w+)(, (true|false))?\)/, '$1($2, $3, $4)')
+                text = text.replaceAll(/TicketType\.create\("[^"]*", Comparator\.comparingLong\(ChunkPos::toLong\), (\d+)\)/, 'new TicketType((long) $1, TicketType.FLAG_LOADING)')
+                text = text.replaceAll(/TicketType\.create\("[^"]*", Comparator\.comparingLong\(ChunkPos::toLong\)\)/, 'new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING)')
+                text = text.replace('Boolean.TRUE), false);', 'Boolean.TRUE), 0);')
+                text = text.replace('level.blockUpdated(', 'level.updateNeighborsAt(')
+                text = text.replace('.getMinSection()', '.getMinSectionY()')
+                text = text.replace('.getMaxSection()', '.getMaxSectionY()')
+                text = text.replace('sender.server,', 'sender.level().getServer(),')
+                text = text.replace('isOp(sender.getGameProfile())', 'isOp(new net.minecraft.server.players.NameAndId(sender.getGameProfile()))')
+                text = text.replaceAll(/player\.teleportTo\(([^,()]+(?:\(\))?), ([^,]+), ([^,]+), ([^,]+), ([^,]+), ([^,)]+)\)/, 'player.teleportTo($1, $2, $3, $4, java.util.Set.of(), $5, $6, true)')
+                if (relative.endsWith('Lc2hConfigScreen.java')) {
+                    text = text.replace('public void onPress() {\n            super.onPress();', 'public void onPress(net.minecraft.client.input.InputWithModifiers input) {\n            super.onPress(input);')
+                    text = text.replaceAll(/public void onPress\(\) \{\s*super\.onPress\(\);/, 'public void onPress(net.minecraft.client.input.InputWithModifiers input) {\n            super.onPress(input);')
+                    text = text.replace('protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)', 'protected void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float partialTick)')
+                    text = text.replace('public void resize(Minecraft minecraft, int width, int height) {', 'public void resize(int width, int height) {')
+                    text = text.replace('super.resize(minecraft, width, height);', 'super.resize(width, height);')
+                    text = text.replace('public boolean mouseClicked(double mouseX, double mouseY, int button) {', 'public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {\n        double mouseX = event.x();\n        double mouseY = event.y();\n        int button = event.button();')
+                    text = text.replace('super.mouseClicked(mouseX, mouseY, button)', 'super.mouseClicked(event, doubleClick)')
+                    text = text.replace('public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {', 'public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dragX, double dragY) {\n        double mouseX = event.x();\n        double mouseY = event.y();\n        int button = event.button();')
+                    text = text.replace('super.mouseDragged(mouseX, mouseY, button, dragX, dragY)', 'super.mouseDragged(event, dragX, dragY)')
+                    text = text.replace('public boolean mouseReleased(double mouseX, double mouseY, int button) {', 'public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {\n        double mouseX = event.x();\n        double mouseY = event.y();\n        int button = event.button();')
+                    text = text.replace('super.mouseReleased(mouseX, mouseY, button)', 'super.mouseReleased(event)')
+                    text = text.replace('public boolean keyPressed(int keyCode, int scanCode, int modifiers) {', 'public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {\n        int keyCode = event.key();\n        int scanCode = event.scancode();\n        int modifiers = event.modifiers();')
+                    text = text.replace('super.keyPressed(keyCode, scanCode, modifiers)', 'super.keyPressed(event)')
+                    text = text.replace('minecraft.player.hasPermissions(2)', 'net.minecraft.commands.Commands.LEVEL_GAMEMASTERS.check(minecraft.player.permissions())')
+                    text = text.replace('graphics.flush();', '')
+                    text = text.replace('graphics.pose().pushPose();', 'graphics.pose().pushMatrix();')
+                    text = text.replace('graphics.pose().popPose();', 'graphics.pose().popMatrix();')
+                    text = text.replaceAll(/graphics\.pose\(\)\.translate\(0\.0f, 0\.0f, [\d.]+f\);/, '')
+                }
+                if (relative.endsWith('Lc2hConfigScreen.java') || relative.endsWith('BenchmarkResultScreen.java')) {
+                    text = text.replaceAll(/\bGuiGraphics\b/, 'GuiGraphicsExtractor')
+                    text = text.replace('import net.minecraft.client.gui.components.EditBox;', 'import org.admany.lc2h.neoforge.client.gui.FilteredEditBox;')
+                    text = text.replaceAll(/\bEditBox\b/, 'FilteredEditBox')
+                    text = text.replace('renderWidget(GuiGraphicsExtractor', 'extractWidgetRenderState(GuiGraphicsExtractor')
+                    text = text.replace('renderContents(GuiGraphicsExtractor', 'extractContents(GuiGraphicsExtractor')
+                    text = text.replace('public void render(GuiGraphicsExtractor', 'public void extractRenderState(GuiGraphicsExtractor')
+                    text = text.replace('super.render(', 'super.extractRenderState(')
+                    text = text.replace('renderBackground(graphics,', 'extractBackground(graphics,')
+                    text = text.replace('renderBackground(gfx);', 'extractBackground(gfx, mouseX, mouseY, partialTick);')
+                    text = text.replace('renderBackground(gfx, 0, 0, 0.0F);', 'extractBackground(gfx, mouseX, mouseY, partialTick);')
+                    text = text.replaceAll(/\.render\(graphics, /, '.extractRenderState(graphics, ')
+                    text = text.replace('.drawString(', '.text(')
+                    text = text.replace('.drawCenteredString(', '.centeredText(')
+                }
+                if (relative.endsWith('Lc2hConfigScreen.java')) {
+                    text = text.replace('import org.lwjgl.glfw.GLFW;', '')
+                    text = text.replace('GLFW.GLFW_KEY_ESCAPE', '256')
+                    text = text.replace('event.scancode()', '0')
+                    text = text.replace('net.minecraft.commands.Commands.LEVEL_GAMEMASTERS.check(minecraft.player.permissions())', 'minecraft.player.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)')
+                }
+                if (relative.endsWith('Lc2hConfigScreen.java') || relative.endsWith('BenchmarkResultScreen.java')) {
+                    String prelude = '\n        int mouseX = org.admany.lc2h.neoforge.client.gui.Lc2hGuiCompat.mouseX();\n        int mouseY = org.admany.lc2h.neoforge.client.gui.Lc2hGuiCompat.mouseY();\n        float partialTick = org.admany.lc2h.neoforge.client.gui.Lc2hGuiCompat.partialTick();'
+                    text = text.replaceAll(/public void extractRenderState\(GuiGraphicsExtractor (\w+), int mouseX, int mouseY, float partialTick\) \{/, 'public void extractRenderState(GuiGraphicsExtractor $1) {' + prelude)
+                    text = text.replaceAll(/extractContents\(GuiGraphicsExtractor (\w+), int mouseX, int mouseY, float partialTick\) \{/, 'extractContents(GuiGraphicsExtractor $1) {' + prelude)
+                    text = text.replaceAll(/extractWidgetRenderState\(GuiGraphicsExtractor (\w+), int mouseX, int mouseY, float partialTick\) \{/, 'extractWidgetRenderState(GuiGraphicsExtractor $1) {' + prelude)
+                    text = text.replaceAll(/super\.extractRenderState\((\w+), [^;]*\);/, 'super.extractRenderState($1);')
+                    text = text.replaceAll(/\.extractRenderState\((\w+), mouseX, mouseY, partialTick\)/, '.extractRenderState($1)')
+                    text = text.replaceAll(/extractBackground\((\w+), mouseX, mouseY, partialTick\)/, 'extractBackground($1)')
+                    text = text.replaceAll(/([\w.()]+)\.visible = ([^;]+);/, '$1.setVisible($2);')
+                    text = text.replaceAll(/\.visible\b(?!\()/, '.isVisible()')
+                }
+                if (relative.endsWith('DhStructurePreview.java')) {
+                    text = text.replace('final NativeStructurePreview structures;', '')
+                    text = text.replace(' structures = new NativeStructurePreview(level); ', ' ')
+                    text = text.replace('geometry.merge(job.key.level.structures.build(request));', '')
+                    text = text.replace('job.partial.set(!job.key.level.structures.complete() || request.expired());', 'job.partial.set(request.expired());')
+                    text = text.replace('+ ", " + NativeStructurePreview.diagnostics()', '+ ", nativeStructures=unsupported"')
+                }
+                if (relative.endsWith('BenchmarkResultScreen.java')) {
+                    text = text.replace('RenderSystem.enableBlend();', '')
+                }
+                text = text.replaceAll(/(?s)mc\.player\.sendSystemMessage\((ChatMessenger\.prefixedComponent\(.*?\))\);/, 'mc.player.displayClientMessage($1, false);')
+                if (relative.endsWith('MixinChunkGeneratorSkipStructures.java')) {
+                    text = text.replace('StructureTemplateManager;)V"', 'StructureTemplateManager;Lnet/minecraft/resources/ResourceKey;)V"')
+                    text = text.replaceAll(/StructureTemplateManager templateManager,(\s*)CallbackInfo ci\)/, 'StructureTemplateManager templateManager,$1net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension,$1CallbackInfo ci)')
+                }
+                if (relative.endsWith('WorldParityHarness.java')) {
+                    text = text.replace('import net.minecraft.world.level.GameRules;', '')
+                    text = text.replaceAll(/(?s)GameRules gameRules = level\.getGameRules\(\);.*?\}\);(\s*return rules;)/, '$1')
+                }
+                if (relative.endsWith('ShadowMutationTransactionView.java')) {
+                    text = text.replaceAll(/(this\.visibleStates = visibleStates;\s*\})/, '$1\n\n        @Override\n        public net.minecraft.world.attribute.EnvironmentAttributeReader environmentAttributes() {\n            return level.environmentAttributes();\n        }')
+                }
+                if (relative.endsWith('NativeStructurePreview.java')) {
+                    text = text.replace('Structure structure = choices.remove(index).structure().value();', 'net.minecraft.core.Holder<Structure> structureHolder = choices.remove(index).structure();\n            Structure structure = structureHolder.value();')
+                    text = text.replace('structure.generate(level.registryAccess(), level.getChunkSource().getGenerator(),', 'structure.generate(structureHolder, level.dimension(), level.registryAccess(), level.getChunkSource().getGenerator(),')
+                    text = text.replace('level.getServer().getStructureManager(), level.getSeed(), pos, 0, level, structure.biomes()::contains);', 'level.getServer().getStructureManager(), level.getSeed(), pos, 0, level, structure.biomes()::contains);')
+                }
+                text = text.replace('getGameProfile().getName()', 'getGameProfile().name()')
+                text = text.replace('SharedConstants.getCurrentVersion().getName()', 'SharedConstants.getCurrentVersion().name()')
+                text = text.replace('serverPlayer.getServer()', 'serverPlayer.level().getServer()')
+                text = text.replace('registryOrThrow(', 'lookupOrThrow(')
+                text = text.replace('reg.asLookup()', 'reg')
+                text = text.replace('.writeResourceLocation(', '.writeIdentifier(')
+                text = text.replace('.readResourceLocation()', '.readIdentifier()')
+                text = text.replace('Blocks.CHAIN.', 'Blocks.IRON_CHAIN.')
+                text = text.replaceAll(/(\w+)\.isClientSide\b(?!\()/, '$1.isClientSide()')
+                text = text.replace('configuredFeatures.get(', 'configuredFeatures.getValue(')
+                text = text.replace('registry.get(id)', 'registry.getValue(id)')
+                if (relative.endsWith('DeferredTreeSavedData.java')) {
+                    text = text.replace('new SavedData.Factory<>(DeferredTreeSavedData::new, (tag, ignored) -> DeferredTreeSavedData.load(tag)), DATA_NAME', 'TYPE')
+                    text = text.replaceAll(/@Override\s+public CompoundTag save\(CompoundTag tag, net\.minecraft\.core\.HolderLookup\.Provider provider\)/, 'public CompoundTag save(CompoundTag tag)')
+                    text = text.replaceAll(/\.contains\((\w+), Tag\.TAG_\w+\)/, '.contains($1)')
+                    text = text.replaceAll(/\.getList\((\w+), Tag\.TAG_\w+\)/, '.getListOrEmpty($1)')
+                    text = text.replaceAll(/\b(list|blocksTag)\.getCompound\(([ij])\)/, '$1.getCompoundOrEmpty($2)')
+                    text = text.replaceAll(/(private final List<PersistedTree> trees = new ArrayList<>\(\);)/, '$1\n    private static final com.mojang.serialization.Codec<DeferredTreeSavedData> CODEC = CompoundTag.CODEC.xmap(DeferredTreeSavedData::load, data -> data.save(new CompoundTag()));\n    private static final net.minecraft.world.level.saveddata.SavedDataType<DeferredTreeSavedData> TYPE = new net.minecraft.world.level.saveddata.SavedDataType<>(DATA_NAME, DeferredTreeSavedData::new, CODEC);')
+                    text = text.replace('computeIfAbsent(TYPE)', 'computeIfAbsent(TYPE)')
+                }
+                text = text.replaceAll(/new ClickEvent\(ClickEvent\.Action\.SUGGEST_COMMAND, (\w+)\)/, 'new ClickEvent.SuggestCommand($1)')
+                text = text.replaceAll(/new HoverEvent\(HoverEvent\.Action\.SHOW_TEXT,\s*(Component\.literal\([^;]*?\))\)\)\)/, 'new HoverEvent.ShowText($1)))')
+                if (relative.endsWith('ChunkPostProcessor.java')) {
+                    text = text.replaceAll(/(?s)    @SubscribeEvent\s+public static void onChunkDataLoad.*?\r?\n    \}\r?\n\s*\r?\n    @SubscribeEvent\s+public static void onChunkDataSave.*?\r?\n    \}\r?\n/, '')
+                }
+                text = text.replaceAll(/Boolean\.getBooleanOr\(("[^"]*"), false\)/, 'Boolean.getBoolean($1)')
+                text = text.replace('chunk.setUnsaved(true)', 'chunk.markUnsaved()')
+                text = text.replace('server.overworld().getSharedSpawnPos()', 'server.overworld().getRespawnData().pos()')
+                text = text.replace('import net.minecraft.world.level.block.DeadBushBlock;', '')
+                text = text.replace(' || block instanceof DeadBushBlock', ' || block == net.minecraft.world.level.block.Blocks.DEAD_BUSH')
+                text = text.replaceAll(/\.getIntOr\(/, '.getIntOr(')
+                text = text.replaceAll(/\b(?!Boolean\.|Integer\.|Long\.|Double\.)(\w+)\.getInt\(("[^"]*"|[A-Z][A-Z0-9_]*)\)/, '$1.getIntOr($2, 0)')
+                text = text.replaceAll(/\b(?!Boolean\.|Integer\.|Long\.|Double\.)(\w+)\.getLong\(("[^"]*"|[A-Z][A-Z0-9_]*)\)/, '$1.getLongOr($2, 0L)')
+                text = text.replaceAll(/\b(?!Boolean\.|Integer\.|Long\.|Double\.)(\w+)\.getBoolean\(("[^"]*"|[A-Z][A-Z0-9_]*)\)/, '$1.getBooleanOr($2, false)')
+                text = text.replaceAll(/\b(?!Boolean\.|Integer\.|Long\.|Double\.)(\w+)\.getString\(("[^"]*"|[A-Z][A-Z0-9_]*)\)/, '$1.getStringOr($2, "")')
+                text = text.replaceAll(/\b(?!Boolean\.|Integer\.|Long\.|Double\.)(\w+)\.getDouble\(("[^"]*"|[A-Z][A-Z0-9_]*)\)/, '$1.getDoubleOr($2, 0.0D)')
+                text = text.replaceAll(/\b(\w+(?:\(\))?)\.getCompound\(([A-Za-z_][\w.]*|"[^"]*")\)/, '$1.getCompoundOrEmpty($2)')
+                text = text.replace('ForgeRegistries.BLOCKS.get(', 'ForgeRegistries.BLOCKS.getValue(')
+                text = text.replace('ForgeRegistries.BLOCK_ENTITY_TYPES.get(', 'ForgeRegistries.BLOCK_ENTITY_TYPES.getValue(')
+                text = text.replaceAll(/(\bchunk\.setBlockState\([^;\n]*?), false\)/, '$1, 0)')
+                text = text.replaceAll(/levelgen([.\/])(DensityFunctions?)\b/, 'levelgen$1densityfunction$1$2')
+                text = text.replaceAll(/\b(pos|center|ownerChunk|secondary|primary|chunkPos|batch\.chunkPos|\w+\.getPos\(\)|\w+\.chunkPos|\w+\.pos\(\)|event\.getChunk\(\)\.getPos\(\))\.([xz])\b(?![\w(])/, '$1.$2()')
+                text = text.replaceAll(/\.toLong\(\)/, '.pack()')
+                text = text.replace('ChunkPos.asLong(', 'ChunkPos.pack(')
+                text = text.replaceAll(/new ChunkPos\((chunkKey|packedChunk)\)/, 'ChunkPos.unpack($1)')
+                text = text.replaceAll(/new ChunkPos\((pos|event\.getPos\(\)|origin|root|cell)\)/, 'ChunkPos.containing($1)')
+                text = text.replace('Mth.clamp(', 'Math.clamp(')
+                text = text.replaceAll(/Commands\.(LEVEL_GAMEMASTERS|LEVEL_OWNERS)\.check\(([^;{}]*?\.permissions\(\))\)/, '$2.hasPermission(net.minecraft.server.permissions.Permissions.' + 'COMMANDS_$1)')
+                text = text.replace('COMMANDS_LEVEL_GAMEMASTERS', 'COMMANDS_GAMEMASTER').replace('COMMANDS_LEVEL_OWNERS', 'COMMANDS_OWNER')
+                text = text.replace('Commands.LEVEL_GAMEMASTERS', 'net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER')
+                text = text.replace('Commands.LEVEL_OWNERS', 'net.minecraft.server.permissions.Permissions.COMMANDS_OWNER')
+                text = text.replaceAll(/\b(minecraft|mc|Minecraft\.getInstance\(\))\.setScreen\(/, '$1.setScreenAndShow(')
+                text = text.replaceAll(/(?s)mc\.player\.displayClientMessage\((ChatMessenger\.prefixedComponent\(.*?\)), false\);/, 'mc.player.sendSystemMessage($1);')
+                text = text.replace('SimpleSoundInstance.forUI(LC2H.BUTTON_CLICK_SOUND.get(), 1.0F)', 'SimpleSoundInstance.forUI(LC2H.BUTTON_CLICK_SOUND, 1.0F, 1.0F)')
+                text = text.replace('import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;', '')
+                if (relative.endsWith('MixinLostCityFeature.java') || relative.endsWith('MixinLostCitySphereFeature.java')) text = text.replace('FeaturePlaceContext<?> context, CallbackInfoReturnable', 'WorldGenLevel lc2h$ctxLevel, net.minecraft.world.level.chunk.ChunkGenerator lc2h$ctxGenerator, net.minecraft.util.RandomSource lc2h$ctxRandom, net.minecraft.core.BlockPos lc2h$ctxOrigin, CallbackInfoReturnable')
+                if (relative.endsWith('MixinLostCityFeature.java') || relative.endsWith('MixinLostCitySphereFeature.java')) {
+                    text = text.replace('context.level()', 'lc2h$ctxLevel').replace('context.origin()', 'lc2h$ctxOrigin').replace('context.chunkGenerator()', 'lc2h$ctxGenerator').replace('context.random()', 'lc2h$ctxRandom')
+                }
+                text = text.replace('place(Lnet/minecraft/world/level/levelgen/feature/FeaturePlaceContext;)Z', 'place(Lnet/minecraft/world/level/WorldGenLevel;Lnet/minecraft/world/level/chunk/ChunkGenerator;Lnet/minecraft/util/RandomSource;Lnet/minecraft/core/BlockPos;)Z')
+                text = text.replaceAll(/Commands\.hasPermission\((net\.minecraft\.server\.permissions\.Permissions\.\w+)\)/, 'Commands.hasPermission(new net.minecraft.server.permissions.PermissionCheck.Require($1))')
+                text = text.replace('import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;', '')
+                text = text.replaceAll(/\bTreeConfiguration config\b/, 'Object config')
+                text = text.replace('!start.isValid()', 'start.getPieces().isEmpty()').replace('start.isValid()', '!start.getPieces().isEmpty()')
+                text = text.replace('return net.minecraft.world.level.levelgen.structure.StructureStart.INVALID_START;', 'return start;')
+                text = text.replace('SnowyDirtBlock', 'net.minecraft.world.level.block.SnowyBlock').replace('import net.minecraft.world.level.block.net.minecraft.world.level.block.SnowyBlock;', '')
+                text = text.replace('net.minecraft.world.level.block.FarmBlock', 'net.minecraft.world.level.block.FarmlandBlock').replace('net.minecraft.world.level.block.DirtPathBlock', 'net.minecraft.world.level.block.PathBlock')
+                text = text.replaceAll(/(?s)    @SubscribeEvent\s+public static void onBlockBroken\(BlockEvent\.BreakEvent event\) \{.*?\r?\n    \}\r?\n/, '')
+                text = text.replace('Blocks.WHITE_CONCRETE_POWDER', 'Blocks.WHITE_CONCRETE').replace('import net.minecraft.commands.SharedSuggestionProvider;', 'import net.minecraft.commands.SharedSuggestionProvider;')
+                text = text.replaceAll(/(?s)FeaturePlaceContext<TreeConfiguration> replayContext = new FeaturePlaceContext<>\(.*?pending\.config\(\)\s*\);/, '')
+                text = text.replace('pending.feature().place(replayContext)', 'pending.feature().place(level, generator, random, pending.pos())')
+                text = text.replace('Feature<?>', 'Feature')
+                if (relative.endsWith('DeferredTreeSavedData.java')) {
+                    text = text.replaceAll(/(?s)Identifier featureId = ResourceLocations\.tryParse\(entry\.getStringOr\(TAG_FEATURE, ""\)\);.*?VANILLA_TREE\)\);/, 'continue;')
+                    text = text.replaceAll(/(?s)DataResult<Tag> encoded = TreeConfiguration\.CODEC\.encodeStart\(NbtOps\.INSTANCE, tree\.config\(\)\);.*?entry\.put\(TAG_CONFIG, configTag\);\s*list\.add\(entry\);/, 'continue;')
+                }
+                text = text.replace('target.getDeclaredMethod("place", FeaturePlaceContext.class)', 'target.getDeclaredMethod("place", net.minecraft.world.level.WorldGenLevel.class, net.minecraft.world.level.chunk.ChunkGenerator.class, net.minecraft.util.RandomSource.class, net.minecraft.core.BlockPos.class)')
+                text = text.replace('Blocks.WHITE_CONCRETE.', 'Blocks.CONCRETE_POWDER.white().').replace('Blocks.WHITE_CARPET', 'Blocks.CARPET.white()')
+                text = text.replace('oshi.SystemInfo().getHardware().getProcessor().getPhysicalProcessorCount()', 'oshi_unavailable()')
+                text = text.replace('return new oshi_unavailable();', 'return Runtime.getRuntime().availableProcessors();')
+                text = text.replace('return new oshi_unavailable()', 'return Runtime.getRuntime().availableProcessors()')
+                text = text.replace('import net.minecraft.commands.SharedSuggestionProvider;', '').replace('SharedSuggestionProvider.suggest(', 'org.admany.lc2h.neoforge.compat.CommandSuggest.suggest(')
+                if (relative.endsWith('NaturalHeightSampler.java')) {
+                    text = text.replaceAll(/(?s)double value = this\.randomState\.router\(\)\.erosion\(\)\.compute\(\s*new DensityFunction\.SinglePointContext\(blockX, 0, blockZ\)\);/, 'double value = 0.0D;')
+                    text = text.replace('this.generator.getBaseHeight(', 'this.generator.getFirstFreeHeight(')
+                }
+                if (relative.endsWith('LostCitiesHeightBranchKernel.java')) {
+                    text = text.replace('generator.getBaseHeight(', 'generator.getFirstFreeHeight(')
+                }
+                if (relative.endsWith('WorldParityHarness.java')) {
+                    text = text.replace('!state.getValues().isEmpty()', '!state.getProperties().isEmpty()')
+                    text = text.replace('state.getValues().forEach((property, value) -> props.add(property.getName() + "=" + value));', 'state.getProperties().forEach(property -> props.add(property.getName() + "=" + state.getValue(property)));')
+                    text = text.replace('WorldOptions options = data.worldGenOptions();', 'WorldOptions options = null;')
+                }
+                if (relative.endsWith('DeferredTreeSavedData.java')) {
+                    text = text.replace('new net.minecraft.world.level.saveddata.SavedDataType<>(DATA_NAME,', 'new net.minecraft.world.level.saveddata.SavedDataType<>(net.minecraft.resources.Identifier.fromNamespaceAndPath("lc2h", DATA_NAME),')
+                }
+                if (relative.endsWith('ParallelWorldgen.java')) {
+                    text = text.replace('status == ChunkStatus.SURFACE || status == ChunkStatus.CARVERS', 'status == ChunkStatus.TERRAIN')
+                }
+                if (relative.endsWith('ShadowMutationTransactionView.java')) {
+                    text = text.replaceAll(/(?s)        @Override\s+public (?:float getShade|int getBlockTint|BiomeManager getBiomeManager|Holder<Biome> getUncachedNoiseBiome)\([^)]*\) \{.*?\r?\n        \}\r?\n\r?\n/, '')
+                    text = text.replace('public net.minecraft.world.attribute.EnvironmentAttributeReader environmentAttributes() {', 'public Holder<Biome> getUncachedBiome(int x, int y, int z) {\n            return level.getUncachedBiome(x, y, z);\n        }\n\n        @Override\n        public net.minecraft.world.attribute.EnvironmentAttributeReader environmentAttributes() {')
+                }
+                text = text.replace('import org.admany.lc2h.neoforge.dev.debug.ShadowMutationAutoRunner;', '').replace('ShadowMutationAutoRunner.maybeRun(event.getServer());', '')
+                text = text.replace('NeoForge.EVENT_BUS.register(BenchmarkEventHandler.INSTANCE);', '').replace('BenchmarkEventHandler.INSTANCE.beginCountdown(originalRenderDistance);', '').replace('if (BenchmarkEventHandler.INSTANCE.cancelCountdown(reason)) {', 'if (false) {').replace('BenchmarkEventHandler.INSTANCE.restoreRenderDistance(mc);', '')
+                text = text.replaceAll(/\bmc\.screen\b/, 'mc.gui.screen()')
+                text = text.replaceAll(/player\.setInvulnerable\(/, 'player.setPermanentlyInvulnerable(')
+                text = text.replace('Util.getPlatform().openFile(configPath.toFile());', 'LC2H.LOGGER.info("[LC2H] config file: {}", configPath);')
+                if (relative.endsWith('MixinServerLevelTreeCapture.java')) {
+                    text = text.replaceAll(/(int flags,)(\s*)CallbackInfoReturnable<Boolean> cir/, '$1$2int recursionLeft,$2CallbackInfoReturnable<Boolean> cir')
+                }
+                if (relative.endsWith('MixinChunkGeneratorSkipStructures.java')) {
+                    text = text.replace('createStructures(Lnet/minecraft/core/RegistryAccess;', 'createStructures(Lnet/minecraft/core/HolderGetter$Provider;').replace('StructureTemplateManager;Lnet/minecraft/resources/ResourceKey;)V"', 'StructureTemplateManager;Lnet/minecraft/resources/ResourceKey;)Ljava/util/concurrent/CompletableFuture;"')
+                    text = text.replace('lc2h$skipStructuresInCityChunks(RegistryAccess registryAccess,', 'lc2h$skipStructuresInCityChunks(net.minecraft.core.HolderGetter.Provider registryAccess,')
+                    text = text.replaceAll(/dimension,(\s*)CallbackInfo ci\)/, 'dimension,$1org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<java.util.concurrent.CompletableFuture<ChunkAccess>> ci)')
+                }
+                text = text.replace('.suggests(PROFILE_SUGGESTIONS)', '')
+                text = text.replace('import com.mojang.brigadier.arguments.StringArgumentType;', '').replace('import com.mojang.brigadier.arguments.IntegerArgumentType;', '').replace('StringArgumentType.', 'net.minecraft.commands.arguments.StringArgument.').replace('IntegerArgumentType.', 'net.minecraft.commands.arguments.IntegerArgument.')
+                if (relative.endsWith('MixinLostCityTerrainFeatureTodoTreeSafety.java')) {
+                    text = text.replace('lambda$handleTodo$10(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/SaplingBlock;Lnet/minecraft/util/RandomSource;Lnet/minecraft/server/level/ServerLevel;)V', 'lambda$handleTodo$0(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/SaplingBlock;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/util/RandomSource;Lnet/minecraft/server/level/ServerLevel;)V')
+                    text = text.replace('BlockState state,\n                                               SaplingBlock sapling,', 'SaplingBlock sapling,\n                                               BlockState state,').replace('BlockState state,\r\n                                               SaplingBlock sapling,', 'SaplingBlock sapling,\r\n                                               BlockState state,')
+                }
+                if (relative.endsWith('MixinLostCityTerrainFeaturePostTodoSafety.java')) {
+                    text = text.replace('{"lambda$updateNeeded$22", "lambda$updateNeeded$23"}', '"lambda$updateNeeded$0"')
+                }
+                if (relative.endsWith('MixinLostCityTerrainFeatureLootSafety.java')) {
+                    text = text.replace('{"lambda$handleLoot$9", "lambda$handleLoot$10"}', '"lambda$handleLoot$0"')
+                }
+                text = text.replace('markPosForPostprocessing', 'markPosForPostProcessing')
+                output.setText(text, 'UTF-8')
+            }
+        }
+    }
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs = [generatedSources, file('src/main/java')]
+        }
+        resources {
+            srcDirs = [file('../../../src/main/resources'), file('../../forge/1.20.1/src/main/resources'), file('src/main/resources')]
+            exclude 'META-INF/mods.toml'
+            exclude 'mixins.lc2h.json'
+        }
+    }
+}
+
+tasks.named('compileJava').configure {
+    dependsOn tasks.named('prepareNeoForgeSources')
+    options.compilerArgs += ['-Xmaxerrs', '3000']
+}
+
+
+runs {
+    configureEach {
+        systemProperty 'forge.logging.markers', 'REGISTRIES'
+        systemProperty 'forge.logging.console.level', 'debug'
+        modSource project.sourceSets.main
+    }
+    client {
+        workingDirectory project.file('run')
+    }
+    server {
+        workingDirectory project.file(findProperty('lc2h.runDir') ?: 'run')
+        systemProperty 'lc2h.dev.previewProbe', findProperty('lc2h.previewProbe') ?: 'false'
+        programArgument '--nogui'
+    }
+}
+
+repositories {
+    maven { url = 'https://api.modrinth.com/maven' }
+}
+
+dependencies {
+    compileOnly('maven.modrinth:distanthorizons:9w34y8ai') { transitive = false }
+    implementation "net.neoforged:neoforge:${project.property('neoforge_version')}"
+    implementation files(quantifiedJar)
+    implementation files(lostCitiesJar)
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    def props = [
+        minecraft_version: project.property('minecraft_version'),
+        minecraft_version_range: project.property('minecraft_version_range'),
+        neoforge_version_range: project.property('neoforge_version_range'),
+        loader_version_range: project.property('loader_version_range'),
+        mod_id: project.property('mod_id'),
+        mod_name: project.property('mod_name'),
+        mod_license: project.property('mod_license'),
+        mod_version: project.property('mod_version'),
+        mod_authors: project.property('mod_authors'),
+        mod_description: project.property('mod_description'),
+        quantified_version: project.property('quantified_version')
+    ]
+    inputs.properties props
+    from(file('../../forge/1.20.1/src/main/resources/mixins.lc2h.json')) {
+        rename { 'mixins.lc2h.neoforge.json' }
+        filter { line ->
+            line
+                .replace('    "forge.client.MixinForgeHooksClient",\n', '')
+                .replace('    "lostcities.spawn.MixinForgeEventHandlersBedFix",\n', '')
+        }
+    }
+    ['lostcities', 'chunkdriver'].each { extra ->
+        from(file("../../forge/1.20.1/src/main/resources/mixins.lc2h.${extra}.json")) {
+            rename { "mixins.lc2h.${extra}.neoforge.json" }
+        }
+    }
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta', 'mixins.lc2h.neoforge.json']) {
+        expand props + [project: project]
+    }
+    doLast {
+        ['lostcities', 'chunkdriver'].each { extra ->
+            def extraFile = file("${layout.buildDirectory.get().asFile}/resources/main/mixins.lc2h.${extra}.neoforge.json")
+            if (extraFile.exists()) {
+                def extraText = extraFile.getText('UTF-8')
+                extraText = extraText.replace('org.admany.lc2h.mixin', 'org.admany.lc2h.neoforge.mixin')
+                extraText = extraText.replaceAll('(?m)^\\s*"refmap":\\s*"mixins\\.lc2h\\.refmap\\.json",?\\s*\\r?\\n', '')
+                extraText = extraText.replace('"compatibilityLevel": "JAVA_13"', '"compatibilityLevel": "JAVA_21"')
+                extraText = extraText.replace('"required": true', '"required": false')
+                extraText = extraText.replace('  },\r\n}', '  }\r\n}')
+                extraText = extraText.replace('  },\n}', '  }\n}')
+                extraFile.setText(extraText, 'UTF-8')
+            }
+        }
+        def mixinFile = file("${layout.buildDirectory.get().asFile}/resources/main/mixins.lc2h.neoforge.json")
+        if (mixinFile.exists()) {
+            def mixinText = mixinFile.getText('UTF-8')
+            [
+                '    "forge.client.MixinForgeHooksClient",',
+                '    "lostcities.spawn.MixinForgeEventHandlersBedFix",'
+            ].each { entry -> mixinText = mixinText.replace(entry, '') }
+            mixinText = mixinText.replace('"package": "org.admany.lc2h.mixin"', '"package": "org.admany.lc2h.neoforge.mixin"')
+            mixinText = mixinText.replace('"plugin": "org.admany.lc2h.mixin.Lc2hMixinConfigPlugin"', '"plugin": "org.admany.lc2h.neoforge.mixin.Lc2hMixinConfigPlugin"')
+            // WorldGenRegion no longer has the Forge-only firstPos/lastPos fields;
+            // callers use its cross-loader hasChunk window check instead.
+            mixinText = mixinText.replaceAll(/(?m)^\s*"accessor\.minecraft\.WorldGenRegionAccessor",\s*\r?\n/, '')
+            // NeoForge uses its named 1.21.1 classes; do not carry over the Forge SRG refmap.
+            mixinText = mixinText.replaceAll('(?m)^\\s*"refmap":\\s*"mixins\\.lc2h\\.refmap\\.json",?\\s*\\r?\\n', '')
+            mixinText = mixinText.replace('"compatibilityLevel": "JAVA_13"', '"compatibilityLevel": "JAVA_21"')
+            neoExcludedSources.each { rel -> def simple = rel.substring(rel.lastIndexOf('/') + 1).replace('.java', ''); mixinText = mixinText.replaceAll('(?m)^\\s*"[\\w.]*\\.' + simple + '",?\\s*\\r?\\n', '') }
+            mixinText = mixinText.replace('  },\r\n}', '  }\r\n}')
+            mixinText = mixinText.replace('  },\n}', '  }\n}')
+            mixinFile.setText(mixinText, 'UTF-8')
+        }
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    from('../../../LICENSE')
+    archiveFileName = "lc2h-neoforge-26.4-${project.property('mod_version')}.jar"
+    manifest {
+        attributes(
+            'Specification-Title': project.property('mod_id'),
+            'Specification-Vendor': project.property('mod_authors'),
+            'Specification-Version': '1',
+            'Implementation-Title': project.name,
+            'Implementation-Version': project.version,
+            'Implementation-Vendor': project.property('mod_authors')
+        )
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

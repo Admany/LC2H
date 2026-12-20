@@ -7,16 +7,7 @@ import net.minecraft.world.level.Level;
 
 import java.util.Map;
 
-/**
- * Immutable primitive-coordinate view of Lost Cities' predefined-city map.
- *
- * <p>Most packs define no predefined cities. Keeping the empty case as two
- * zero-length arrays makes every city-factor candidate check allocation-free.
- * Packs that do define them usually have only a handful, where a compact
- * linear scan is cheaper than boxing a long for a hash-map lookup.</p>
- */
 public final class PredefinedCityCoordinateIndex {
-
     private static final PredefinedCityCoordinateIndex EMPTY =
         new PredefinedCityCoordinateIndex(new long[0], new PredefinedCity[0]);
 

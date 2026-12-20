@@ -145,7 +145,6 @@ public final class LostCityProfileOverrideManager {
                         .filter(name -> !name.isBlank())
                         .forEach(names::add);
                 } catch (IOException ignored) {
-                    // Suggestions should never fail the command tree.
                 }
             }
         }

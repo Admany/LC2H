@@ -38,10 +38,9 @@ import net.minecraftforge.fml.common.Mod;
 import mcjty.lostcities.setup.Registration;
 import mcjty.lostcities.worldgen.IDimensionInfo;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.log.LCLogger;
+import org.admany.lc2h.util.log.LCLogger;
 import org.admany.lc2h.config.ConfigManager;
 import org.admany.lc2h.dev.diagnostics.Lc2hTimingRegistry;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
 import org.admany.lc2h.util.batch.CpuBatchScheduler;
 import org.admany.lc2h.util.server.ServerRescheduler;
 import org.admany.lc2h.util.server.ServerTickLoad;
@@ -49,7 +48,9 @@ import org.admany.lc2h.worldgen.apply.ChunkShadowMutationPlan;
 import org.admany.lc2h.worldgen.apply.ShadowBlockMutationApplier;
 import org.admany.lc2h.worldgen.lostcities.ChunkRoleProbe;
 import org.admany.lc2h.worldgen.lostcities.DeferredTreeQueue;
-import org.admany.lc2h.world.cleanup.VineClusterCleaner;
+
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 import java.util.Arrays;
 import java.util.ArrayDeque;
@@ -107,20 +108,23 @@ public class ChunkPostProcessor {
         return block == null ? Blocks.TALL_GRASS : block;
     }
     private static final String HORROR_ELEMENT_NAMESPACE = "horror_element_mod";
-    private static final ConcurrentHashMap<Block, Boolean> TRACKED_BLOCK_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Block, Boolean> TREE_PROTECTED_BLOCK_CACHE = new ConcurrentHashMap<>();
     private static final Direction[] DIRECTIONS = Direction.values();
 
     private static final int MAX_CHUNKS_PER_TICK = Math.max(1, Integer.getInteger("lc.floating.max_chunks_per_tick", 1));
-    private static final int MAX_ASYNC_CHUNKS_PER_TICK = Math.max(1, Integer.getInteger("lc.floating.async_chunks_per_tick", MAX_CHUNKS_PER_TICK));
+    private static final int MAX_ASYNC_CHUNKS_PER_TICK = Math.max(1, Integer.getInteger("lc.floating.async_chunks_per_tick", 24));
+    private static final int ASYNC_DISPATCH_CAP = Math.max(1, Integer.getInteger("lc.floating.async_dispatch_cap", 24));
     private static final boolean ENABLE_THREADED_SCAN = Boolean.parseBoolean(System.getProperty("lc.floating.threaded_scan", "true"));
     private static final int SAMPLES_PER_CHUNK = Math.max(16, Integer.getInteger("lc.floating.samples_per_chunk", 96));
+    private static final int FORCED_SAMPLES_PER_TASK = Math.max(96, Integer.getInteger("lc.floating.forced_samples_per_task", 131072));
     private static final int MIN_SAMPLES_PER_TASK = Math.max(8, Integer.getInteger("lc.floating.min_samples_per_task", 24));
     private static final int MAX_QUEUE = Math.max(256, Integer.getInteger("lc.floating.max_queue", 4096));
     private static final int MAX_DEFERRED_CHUNK_SCANS = Math.max(1024,
         Integer.getInteger("lc.floating.max_deferred_chunk_scans", 16_384));
     private static final int MAX_DEFERRED_CHUNK_SCANS_PER_TICK = Math.max(1,
         Integer.getInteger("lc.floating.deferred_chunk_scans_per_tick", 8));
+    private static final int MAX_DEFERRED_CHUNK_SCAN_ATTEMPTS_PER_TICK =
+        (int) Math.min(256L, Math.max(8L, (long) MAX_DEFERRED_CHUNK_SCANS_PER_TICK * 4L));
     private static final int QUEUE_ALERT_THRESHOLD = Math.max(
         128,
         Integer.getInteger("lc.floating.queue_alert_threshold", Math.min(MAX_QUEUE, 1024))
@@ -141,6 +145,8 @@ public class ChunkPostProcessor {
     private static final int MAX_SURFACE_RECONCILES_PER_TICK = Math.max(1,
         Integer.getInteger("lc2h.surface_reconciles_per_tick", 2));
     private static final int MAX_FLUID_CLUSTER_SCAN = Math.max(16, Integer.getInteger("lc.floating.max_fluid_cluster_scan", 96));
+    private static final int MAX_FLUID_CLUSTER_REMOVAL = Math.max(MAX_FLUID_CLUSTER_SCAN,
+        Integer.getInteger("lc.floating.max_fluid_cluster_removal", 65536));
     private static final int CITY_FLOATING_SOURCE_MIN_HEIGHT =
         Math.max(4, Integer.getInteger("lc.floating.city_source_column_min_height", 8));
     private static final int CITY_FLOATING_SOURCE_MAX_DEPTH =
@@ -199,8 +205,10 @@ public class ChunkPostProcessor {
     private static final Set<ChunkScanKey> COMPLETED_CHUNKS = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Set<ChunkScanKey> GENERATED_AUDIT_CHUNKS = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Set<ChunkScanKey> DEFERRED_CHUNK_SCANS = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private static final Set<ChunkScanKey> GENERATED_SURFACE_RECONCILIATION =
-        Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Set<ChunkScanKey> PREFILTERED_DEFERRED_CHUNK_SCANS = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Map<ChunkScanKey, Long> GENERATED_SURFACE_RECONCILIATION = new ConcurrentHashMap<>();
+    private static final int SURFACE_RECONCILE_BACKOFF_TICKS = 8;
+    private static final Map<ResourceLocation, Long> SURFACE_RECONCILE_GATE = new ConcurrentHashMap<>();
     private static final AtomicInteger SNOW_RECONCILED_CHUNKS = new AtomicInteger();
     private static final AtomicInteger SNOW_PLACED = new AtomicInteger();
     private static final AtomicInteger SNOW_SURFACE_COLUMNS = new AtomicInteger();
@@ -214,6 +222,10 @@ public class ChunkPostProcessor {
     private static final AtomicBoolean LOGGED_FLOATING_CHECK_FAILURE = new AtomicBoolean(false);
     private static final AtomicLong FLOATING_CHECK_RETRIES = new AtomicLong();
     private static final AtomicLong FLOATING_CHECK_RETRY_DROPS = new AtomicLong();
+    private static final AtomicLong FLOATING_ENQUEUED = new AtomicLong();
+    private static final AtomicLong FLOATING_ENQUEUED_ATTACHMENT = new AtomicLong();
+    private static final AtomicLong FLOATING_PEAK_PENDING = new AtomicLong();
+    private static final AtomicLong FLOATING_OVERFLOW_ENTRIES = new AtomicLong();
     private static final AtomicLong FLOATING_ANCHOR_MEMO_HITS = new AtomicLong();
     private static final AtomicLong CHUNK_SCAN_DEFERRALS = new AtomicLong();
     private static final AtomicBoolean BATCH_IN_FLIGHT = new AtomicBoolean(false);
@@ -240,6 +252,8 @@ public class ChunkPostProcessor {
     private static final class PendingCheckQueue {
         private final ConcurrentLinkedQueue<PendingFloatingCheck> queue = new ConcurrentLinkedQueue<>();
         private final ConcurrentLinkedQueue<PendingFloatingCheck> overflow = new ConcurrentLinkedQueue<>();
+        private final java.util.PriorityQueue<PendingFloatingCheck> delayed =
+            new java.util.PriorityQueue<>(java.util.Comparator.comparingLong((PendingFloatingCheck c) -> c.notBeforeTick));
         private final Set<Long> overflowChunks = ConcurrentHashMap.newKeySet();
         private final AtomicInteger size = new AtomicInteger();
         private final AtomicInteger overflowSize = new AtomicInteger();
@@ -301,21 +315,7 @@ public class ChunkPostProcessor {
     }
 
     public static boolean isTracked(Block block) {
-        if (block == null) {
-            return false;
-        }
-        if (TRACKED_BLOCKS.contains(block)) {
-            return true;
-        }
-        Boolean cached = TRACKED_BLOCK_CACHE.get(block);
-        if (cached != null) {
-            return cached;
-        }
-
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(block);
-        boolean tracked = key != null && HORROR_ELEMENT_NAMESPACE.equals(key.getNamespace());
-        TRACKED_BLOCK_CACHE.put(block, tracked);
-        return tracked;
+        return block != null && (blockFlags(block) & FLAG_TRACKED) != 0;
     }
 
     /** Fast candidate predicate shared by WorldGenRegion generation hooks. */
@@ -327,12 +327,18 @@ public class ChunkPostProcessor {
         if (state == null) {
             return false;
         }
-        return isTracked(state.getBlock())
-            || isPotentialFloatingSourceFluid(state)
-            || isHorrorElementBlock(state)
-            || isAttachmentDecoration(state)
-            || isPotentialOrphanedTreeLeaf(state)
-            || isModdedTreeDecoration(state);
+        int flags = blockFlags(state.getBlock());
+        if ((flags & FLAG_ATTACHMENT) != 0
+            && (flags & (FLAG_TRACKED | FLAG_HORROR | FLAG_TREE_DECORATION)) == 0) {
+            return false;
+        }
+        if ((flags & FLAG_WATCH_STATIC) != 0) {
+            return true;
+        }
+        if ((flags & FLAG_LIQUID) != 0 && isPotentialFloatingSourceFluid(state)) {
+            return true;
+        }
+        return (flags & FLAG_LEAVES) != 0 && isDecayMarkedLeaf(state);
     }
 
     private static boolean isPotentialFloatingSourceFluid(BlockState state) {
@@ -349,11 +355,7 @@ public class ChunkPostProcessor {
     }
 
     private static boolean isHorrorElementBlock(BlockState state) {
-        if (state == null) {
-            return false;
-        }
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        return key != null && HORROR_ELEMENT_NAMESPACE.equals(key.getNamespace());
+        return state != null && (blockFlags(state.getBlock()) & FLAG_HORROR) != 0;
     }
 
     private static boolean isVanillaAir(BlockState state) {
@@ -394,6 +396,12 @@ public class ChunkPostProcessor {
         if (isPotentialFloatingSourceFluid(state)) {
             if (unsupported && isFloatingFluidDisconnected(level, pos, state)) {
                 return true;
+            }
+            if (unsupported && !isSameSourceBelow(belowState, state.getFluidState())) {
+                LongArrayList floating = collectFloatingFluidCells(level, pos, state.getFluidState(), anchorMemo);
+                if (floating != null && !floating.isEmpty()) {
+                    return true;
+                }
             }
             return shouldRemoveTallCityFluidSource(level, pos, state);
         }
@@ -730,6 +738,153 @@ public class ChunkPostProcessor {
         return true;
     }
 
+    private static boolean isSameSourceBelow(BlockState belowState, net.minecraft.world.level.material.FluidState sourceFluid) {
+        net.minecraft.world.level.material.FluidState belowFluid = belowState.getFluidState();
+        return belowFluid.isSource() && isSameFloatingFluidFamily(sourceFluid, belowFluid);
+    }
+
+    private static LongArrayList collectFloatingFluidCells(ServerLevel level,
+                                                           BlockPos origin,
+                                                           net.minecraft.world.level.material.FluidState sourceFluid,
+                                                           ArtifactAnchorMemo memo) {
+        long originPacked = origin.asLong();
+        LongOpenHashSet clean = memo == null ? null : memo.cleanFluid;
+        if (clean != null && clean.contains(originPacked)) {
+            return new LongArrayList();
+        }
+
+        LongOpenHashSet seen = new LongOpenHashSet();
+        LongArrayList cells = new LongArrayList();
+        seen.add(originPacked);
+        cells.add(originPacked);
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        for (int head = 0; head < cells.size(); head++) {
+            long packed = cells.getLong(head);
+            probe.set(BlockPos.getX(packed), BlockPos.getY(packed) - 1, BlockPos.getZ(packed));
+            if (!level.isLoaded(probe)) {
+                return null;
+            }
+            BlockState expandBelow = getLoadedState(level, probe);
+            if (expandBelow == null) {
+                return null;
+            }
+            boolean supportedBelow = head > 0 && (!isUnsupportedSupport(level, probe, expandBelow) || isSameSourceBelow(expandBelow, sourceFluid));
+            for (Direction direction : DIRECTIONS) {
+                if (supportedBelow && (direction == Direction.UP || direction == Direction.DOWN)) {
+                    continue;
+                }
+                probe.set(BlockPos.getX(packed), BlockPos.getY(packed), BlockPos.getZ(packed));
+                probe.move(direction);
+                if (!level.isLoaded(probe)) {
+                    return null;
+                }
+                BlockState neighborState = getLoadedState(level, probe);
+                if (neighborState == null) {
+                    return null;
+                }
+                net.minecraft.world.level.material.FluidState neighborFluid = neighborState.getFluidState();
+                if (neighborFluid == null || neighborFluid.isEmpty() || !isSameFloatingFluidFamily(sourceFluid, neighborFluid)) {
+                    continue;
+                }
+                if (supportedBelow && neighborFluid.isSource()) {
+                    continue;
+                }
+                long neighborPacked = probe.asLong();
+                if (seen.add(neighborPacked)) {
+                    if (cells.size() >= MAX_FLUID_CLUSTER_REMOVAL) {
+                        return null;
+                    }
+                    cells.add(neighborPacked);
+                }
+            }
+        }
+
+        it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> states = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>(cells.size() * 2);
+        for (int i = 0; i < cells.size(); i++) {
+            long packed = cells.getLong(i);
+            probe.set(BlockPos.getX(packed), BlockPos.getY(packed), BlockPos.getZ(packed));
+            states.put(packed, getLoadedState(level, probe));
+        }
+
+        LongOpenHashSet anchored = new LongOpenHashSet();
+        LongArrayList frontier = new LongArrayList();
+        for (int i = 0; i < cells.size(); i++) {
+            long packed = cells.getLong(i);
+            BlockState cellState = states.get(packed);
+            boolean seed = false;
+            if (!(cellState.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)) {
+                seed = true;
+            } else if (cellState.getFluidState().isSource()) {
+                int x = BlockPos.getX(packed);
+                int y = BlockPos.getY(packed);
+                int z = BlockPos.getZ(packed);
+                probe.set(x, y - 1, z);
+                BlockState belowState = getLoadedState(level, probe);
+                if (belowState == null) {
+                    return null;
+                }
+                if (!isUnsupportedSupport(level, probe, belowState)) {
+                    seed = true;
+                }
+            }
+            if (seed && anchored.add(packed)) {
+                frontier.add(packed);
+            }
+        }
+        for (int head = 0; head < frontier.size(); head++) {
+            long packed = frontier.getLong(head);
+            for (Direction direction : DIRECTIONS) {
+                probe.set(BlockPos.getX(packed), BlockPos.getY(packed), BlockPos.getZ(packed));
+                probe.move(direction);
+                long neighborPacked = probe.asLong();
+                BlockState neighborState = states.get(neighborPacked);
+                if (neighborState == null || anchored.contains(neighborPacked)) {
+                    continue;
+                }
+                if (direction == Direction.UP
+                    && !(neighborState.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock && neighborState.getFluidState().isSource())) {
+                    continue;
+                }
+                anchored.add(neighborPacked);
+                frontier.add(neighborPacked);
+            }
+        }
+
+        LongArrayList floatingCells = new LongArrayList();
+        for (int i = 0; i < cells.size(); i++) {
+            long packed = cells.getLong(i);
+            if (!anchored.contains(packed)) {
+                floatingCells.add(packed);
+            }
+        }
+        if (floatingCells.isEmpty() && clean != null) {
+            clean.addAll(cells);
+        }
+        return floatingCells;
+    }
+
+    private static int removeFloatingFluidCells(ServerLevel level,
+                                                BlockPos origin,
+                                                net.minecraft.world.level.material.FluidState sourceFluid,
+                                                ArtifactAnchorMemo memo) {
+        if (level == null || origin == null || sourceFluid == null || sourceFluid.isEmpty()) {
+            return 0;
+        }
+        LongArrayList cells = collectFloatingFluidCells(level, origin, sourceFluid, memo);
+        if (cells == null || cells.isEmpty()) {
+            return 0;
+        }
+        HashMap<ChunkPos, List<Integer>> byChunk = new HashMap<>();
+        for (int i = 0; i < cells.size(); i++) {
+            BlockPos cell = BlockPos.of(cells.getLong(i));
+            byChunk.computeIfAbsent(new ChunkPos(cell), k -> new java.util.ArrayList<>()).add(packShadowRemoval(cell));
+        }
+        for (Map.Entry<ChunkPos, List<Integer>> entry : byChunk.entrySet()) {
+            enqueueShadowRemovalBatch(level, entry.getKey(), entry.getValue());
+        }
+        return cells.size();
+    }
+
     private static boolean containsPackedPos(long[] values, int size, long packed) {
         for (int i = 0; i < size; i++) {
             if (values[i] == packed) {
@@ -796,7 +951,14 @@ public class ChunkPostProcessor {
             return 0;
         }
         if (isPotentialFloatingSourceFluid(state)) {
-            return removeFloatingFluidColumn(level, pos, state.getFluidState());
+            int removed = removeFloatingFluidCells(level, pos, state.getFluidState(), null);
+            if (removed > 0) {
+                return removed;
+            }
+            if (shouldRemoveTallCityFluidSource(level, pos, state)) {
+                return removeFloatingFluidColumn(level, pos, state.getFluidState());
+            }
+            return 0;
         }
         LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
         boolean updateNeighbors = isAttachmentDecoration(state);
@@ -813,75 +975,205 @@ public class ChunkPostProcessor {
     }
 
     private static boolean isAttachmentDecoration(BlockState state) {
-        if (state == null) {
-            return false;
-        }
-        if (isConfiguredFloatingVegetation(state)) {
-            return true;
-        }
-        if (state.is(Blocks.VINE)
-            || state.is(Blocks.CAVE_VINES)
-            || state.is(Blocks.CAVE_VINES_PLANT)
-            || state.is(Blocks.TWISTING_VINES)
-            || state.is(Blocks.TWISTING_VINES_PLANT)
-            || state.is(Blocks.WEEPING_VINES)
-            || state.is(Blocks.WEEPING_VINES_PLANT)
-            || state.is(Blocks.HANGING_ROOTS)
-            || state.is(Blocks.GLOW_LICHEN)) {
-            return true;
-        }
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        if (key == null || "minecraft".equals(key.getNamespace())) {
-            return false;
-        }
-        String path = key.getPath();
-        return path.contains("vine") || path.contains("lichen") || path.contains("hanging_root");
+        return state != null && (blockFlags(state.getBlock()) & FLAG_ATTACHMENT) != 0;
     }
 
     public static boolean isConfiguredFloatingVegetation(BlockState state) {
-        if (state == null) {
-            return false;
-        }
-        if (state.is(Blocks.GLOW_LICHEN)) {
-            return true;
-        }
-        ResourceLocation id = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        if (id == null) {
-            return false;
-        }
-        String idString = id.toString().toLowerCase(java.util.Locale.ROOT);
-        // Use the normalized set published by ConfigManager.
-        return ConfigManager.isFloatingVegetationId(idString);
+        return state != null && (blockFlags(state.getBlock()) & FLAG_CONFIGURED) != 0;
     }
 
     private static boolean isModdedTreeDecoration(BlockState state) {
-        if (state == null) {
+        return state != null && (blockFlags(state.getBlock()) & FLAG_TREE_DECORATION) != 0;
+    }
+
+    private static final int FLAG_HORROR = 1;
+    private static final int FLAG_ATTACHMENT = 2;
+    private static final int FLAG_CONFIGURED = 4;
+    private static final int FLAG_TREE_DECORATION = 8;
+    private static final int FLAG_LEAVES = 16;
+    private static final int FLAG_TRACKED = 32;
+    private static final int FLAG_DOUBLE_HALF = 64;
+    private static final int FLAG_LIQUID = 128;
+    private static final int FLAG_SURVIVAL = 256;
+    private static final boolean SURVIVAL_SWEEP = !"false".equalsIgnoreCase(System.getProperty("lc2h.floating.survival", "true"));
+    private static final Set<String> SURVIVAL_DENY = Set.copyOf(Arrays.asList(
+        System.getProperty("lc2h.floating.survival.deny", "").toLowerCase(java.util.Locale.ROOT).split(",")));
+    private static final AtomicLong SURVIVAL_CHECKED = new AtomicLong();
+    private static final AtomicLong SURVIVAL_REMOVED = new AtomicLong();
+    private static final int EDGE_RETRY_LIMIT = Math.max(0, Integer.getInteger("lc.floating.edge_retry_limit", 3));
+    private static final ConcurrentHashMap<ChunkScanKey, Integer> EDGE_RETRIES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, AtomicLong> SURVIVAL_BY_BLOCK = new ConcurrentHashMap<>();
+
+    private static String survivalBreakdown() {
+        StringBuilder out = new StringBuilder();
+        SURVIVAL_BY_BLOCK.entrySet().stream()
+            .sorted((a, b) -> Long.compare(b.getValue().get(), a.getValue().get()))
+            .limit(14)
+            .forEach(e -> out.append(e.getKey()).append('=').append(e.getValue().get()).append(' '));
+        return out.toString();
+    }
+
+    private static boolean declaresSurvivalRule(Block block) {
+        for (Class<?> type = block.getClass();
+             type != null && type != Block.class && type != net.minecraft.world.level.block.state.BlockBehaviour.class && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Method method : type.getDeclaredMethods()) {
+                String name = method.getName();
+                if (method.getParameterCount() == 3 && (name.equals("canSurvive") || name.equals("m_7898_"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean survivalDenied(Block block, ResourceLocation key) {
+        if (block instanceof net.minecraft.world.level.block.BedBlock
+            || block instanceof net.minecraft.world.level.block.piston.PistonHeadBlock
+            || block instanceof net.minecraft.world.level.block.piston.MovingPistonBlock
+            || block instanceof net.minecraft.world.level.block.FarmBlock
+            || block instanceof net.minecraft.world.level.block.DirtPathBlock
+            || block instanceof net.minecraft.world.level.block.ScaffoldingBlock
+            || block instanceof LiquidBlock) {
+            return true;
+        }
+        if (key == null) {
             return false;
         }
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        if (key == null || "minecraft".equals(key.getNamespace())) {
+        String id = key.toString().toLowerCase(java.util.Locale.ROOT);
+        return SURVIVAL_DENY.contains(id) || SURVIVAL_DENY.contains(key.getNamespace().toLowerCase(java.util.Locale.ROOT) + ":*");
+    }
+
+    private static boolean isSurvivalCandidate(BlockState state) {
+        return SURVIVAL_SWEEP && state != null && (blockFlags(state.getBlock()) & FLAG_SURVIVAL) != 0;
+    }
+
+    private static boolean isSurvivalIsolated(BlockState neighbor) {
+        if (neighbor == null) {
             return false;
         }
-        String path = key.getPath();
-        return path.contains("branch")
-            || path.contains("twig")
-            || path.contains("foliage")
-            || path.contains("needles")
-            || path.contains("frond");
+        if (neighbor.isAir() || neighbor.getFluidState().isSource() || !neighbor.getFluidState().isEmpty()) {
+            return true;
+        }
+        return (blockFlags(neighbor.getBlock()) & FLAG_SURVIVAL) != 0;
+    }
+
+    private static boolean shouldRemoveBySurvivalRule(ServerLevel level, BlockPos pos, BlockState state) {
+        if (level == null || pos == null || !isSurvivalCandidate(state) || hasDoubleHalf(state)) {
+            return false;
+        }
+        if (!hasLoadedNeighborhood(level, pos)) {
+            return false;
+        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (Direction direction : DIRECTIONS) {
+            cursor.setWithOffset(pos, direction);
+            if (!isSurvivalIsolated(getLoadedState(level, cursor))) {
+                return false;
+            }
+        }
+        SURVIVAL_CHECKED.incrementAndGet();
+        try {
+            if (state.canSurvive(level, pos)) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        SURVIVAL_REMOVED.incrementAndGet();
+        ResourceLocation removedKey = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        SURVIVAL_BY_BLOCK.computeIfAbsent(removedKey == null ? "?" : removedKey.toString(), k -> new AtomicLong()).incrementAndGet();
+        return true;
+    }
+
+    private static final int FLAG_WATCH_STATIC = FLAG_TRACKED | FLAG_HORROR | FLAG_ATTACHMENT | FLAG_TREE_DECORATION;
+    private static final ConcurrentHashMap<Block, Integer> BLOCK_FLAGS = new ConcurrentHashMap<>();
+    private static volatile Set<String> blockFlagsVegetationIds;
+
+    private static int blockFlags(Block block) {
+        Set<String> ids = ConfigManager.floatingVegetationIds();
+        if (ids != blockFlagsVegetationIds) {
+            synchronized (BLOCK_FLAGS) {
+                if (ids != blockFlagsVegetationIds) {
+                    BLOCK_FLAGS.clear();
+                    blockFlagsVegetationIds = ids;
+                }
+            }
+        }
+        Integer cached = BLOCK_FLAGS.get(block);
+        if (cached != null) {
+            return cached;
+        }
+        int flags = computeBlockFlags(block);
+        BLOCK_FLAGS.put(block, flags);
+        return flags;
+    }
+
+    private static int computeBlockFlags(Block block) {
+        int flags = 0;
+        if (block.defaultBlockState().is(BlockTags.LEAVES)) {
+            flags |= FLAG_LEAVES;
+        }
+        if (block.defaultBlockState().hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            flags |= FLAG_DOUBLE_HALF;
+        }
+        if (block instanceof LiquidBlock) {
+            flags |= FLAG_LIQUID;
+        }
+        if (TRACKED_BLOCKS.contains(block)) {
+            flags |= FLAG_TRACKED;
+        }
+        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(block);
+        if ((flags & FLAG_TRACKED) == 0 && !(block instanceof LiquidBlock)
+            && declaresSurvivalRule(block) && !survivalDenied(block, key)) {
+            flags |= FLAG_SURVIVAL;
+        }
+        boolean glowLichen = block == Blocks.GLOW_LICHEN;
+        boolean configured = glowLichen;
+        if (!configured && key != null) {
+            configured = ConfigManager.isFloatingVegetationId(key.toString().toLowerCase(java.util.Locale.ROOT));
+        }
+        if (configured) {
+            flags |= FLAG_CONFIGURED | FLAG_ATTACHMENT;
+        }
+        if (key != null && HORROR_ELEMENT_NAMESPACE.equals(key.getNamespace())) {
+            flags |= FLAG_HORROR | FLAG_TRACKED;
+        }
+        if (block == Blocks.VINE
+            || block == Blocks.CAVE_VINES
+            || block == Blocks.CAVE_VINES_PLANT
+            || block == Blocks.TWISTING_VINES
+            || block == Blocks.TWISTING_VINES_PLANT
+            || block == Blocks.WEEPING_VINES
+            || block == Blocks.WEEPING_VINES_PLANT
+            || block == Blocks.HANGING_ROOTS
+            || glowLichen) {
+            flags |= FLAG_ATTACHMENT;
+        }
+        if (key != null && !"minecraft".equals(key.getNamespace())) {
+            String path = key.getPath();
+            if (path.contains("vine") || path.contains("lichen") || path.contains("hanging_root")) {
+                flags |= FLAG_ATTACHMENT;
+            }
+            if (path.contains("branch")
+                || path.contains("twig")
+                || path.contains("foliage")
+                || path.contains("needles")
+                || path.contains("frond")) {
+                flags |= FLAG_TREE_DECORATION;
+            }
+        }
+        return flags;
     }
 
     private static boolean isDecayMarkedLeaf(BlockState state) {
-        if (state == null || !state.is(BlockTags.LEAVES) || !state.hasProperty(BlockStateProperties.DISTANCE)) {
+        if (state == null || (blockFlags(state.getBlock()) & FLAG_LEAVES) == 0 || !state.hasProperty(BlockStateProperties.DISTANCE)) {
             return false;
         }
         int distance = state.getValue(BlockStateProperties.DISTANCE);
         boolean persistent = state.hasProperty(BlockStateProperties.PERSISTENT)
             && state.getValue(BlockStateProperties.PERSISTENT);
         return !persistent && distance >= 7;
-    }
-
-    private static boolean isPotentialOrphanedTreeLeaf(BlockState state) {
-        return state != null && state.is(BlockTags.LEAVES) && isDecayMarkedLeaf(state);
     }
 
     private enum ArtifactFamily {
@@ -902,6 +1194,7 @@ public class ChunkPostProcessor {
     /** Cache anchor checks within one server-tick drain. */
     private static final class ArtifactAnchorMemo {
         private final Map<Long, AnchorStatus> statusByPosition = new HashMap<>();
+        private final LongOpenHashSet cleanFluid = new LongOpenHashSet();
     }
 
     private static boolean hasConnectedArtifactAnchor(ServerLevel level,
@@ -1235,6 +1528,8 @@ public class ChunkPostProcessor {
     private record ChunkScanKey(ResourceLocation dimension, int chunkX, int chunkZ) {
     }
 
+    private static final java.util.concurrent.atomic.AtomicReference<Class<?>> WORLDGENREGION_LEVEL_TYPE =
+        new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicReference<java.lang.reflect.Method> WORLDGENREGION_LEVEL_METHOD =
         new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.ConcurrentHashMap<ChunkScanKey, java.util.concurrent.ConcurrentHashMap<Long, Boolean>>
@@ -1254,6 +1549,7 @@ public class ChunkPostProcessor {
         if (hasDoubleHalf(state)) return;
 
         if (isAttachmentDecoration(state) || isModdedTreeDecoration(state)) {
+            FLOATING_ENQUEUED_ATTACHMENT.incrementAndGet();
             ServerLevel worldgenLevel = resolveWorldgenServerLevel(region);
             if (worldgenLevel == null) {
                 worldgenLevel = resolveServerLevel(region);
@@ -1271,15 +1567,19 @@ public class ChunkPostProcessor {
         ServerLevel level = null;
 
         if (isPotentialFloatingSourceFluid(state)) {
-            enqueue = unsupported && isFloatingFluidDisconnected(region, pos, state);
-            if (!enqueue) {
-                level = resolveServerLevel(region);
-                if (level != null) {
-                    enqueue = shouldRemoveTallCityFluidSource(level, pos, state);
+            level = resolveServerLevel(region);
+            if (level != null && (unsupported || shouldRemoveTallCityFluidSource(level, pos, state))) {
+                enqueueFloatingCheck(level, pos);
+            }
+            return;
+        } else if (state.is(BlockTags.LEAVES)) {
+            if (isDecayMarkedLeaf(state)) {
+                ServerLevel leafLevel = resolveServerLevel(region);
+                if (leafLevel != null) {
+                    markLeafChunkForAudit(leafLevel, pos);
                 }
             }
-        } else if (state.is(BlockTags.LEAVES)) {
-            enqueue = isDecayMarkedLeaf(state);
+            return;
         } else if (isHorrorElementBlock(state)) {
             enqueue = shouldRemoveFloatingHorrorElement(region, pos, state, unsupported);
         } else if (isTracked(state.getBlock())) {
@@ -1414,11 +1714,17 @@ public class ChunkPostProcessor {
         if (region == null) {
             return null;
         }
+        ServerLevel direct = resolveWorldgenServerLevel(region);
+        if (direct != null) {
+            return direct;
+        }
+        Class<?> regionType = region.getClass();
         java.lang.reflect.Method method = WORLDGENREGION_LEVEL_METHOD.get();
-        if (method == null || method.getDeclaringClass() != region.getClass()) {
-            method = findWorldGenRegionLevelMethod(region.getClass());
+        if (method == null || WORLDGENREGION_LEVEL_TYPE.get() != regionType) {
+            method = findWorldGenRegionLevelMethod(regionType);
             if (method != null) {
                 WORLDGENREGION_LEVEL_METHOD.set(method);
+                WORLDGENREGION_LEVEL_TYPE.set(regionType);
             }
         }
         if (method == null) {
@@ -1539,26 +1845,27 @@ public class ChunkPostProcessor {
 
         // If we already marked this chunk complete, don't enqueue it again.
         if (!generatedAudit && COMPLETED_CHUNKS.contains(key)) {
+            DEFERRED_CHUNK_SCANS.remove(key);
+            PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
             return;
         }
-        if (generatedAudit && VineClusterCleaner.isFloatingCleanupEnabled()) {
-            try {
-                VineClusterCleaner.cleanVinesOnFirstLoad(level, chunk);
-            } catch (Throwable failure) {
-                LCLogger.debug("ChunkPostProcessor: generated vegetation pass deferred: {}", failure.toString());
-            }
-        }
-
         if (!chunkHasInterestingBlocks(chunk, effectiveFloating, doubleBlockEnabled)) {
             GENERATED_AUDIT_CHUNKS.remove(key);
             COMPLETED_CHUNKS.add(key);
+            DEFERRED_CHUNK_SCANS.remove(key);
+            PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
             return;
         }
 
         if (!tryQueueChunkScan(level, chunk, key, generatedAudit)) {
             deferChunkScan(key);
+            if (DEFERRED_CHUNK_SCANS.contains(key)) {
+                PREFILTERED_DEFERRED_CHUNK_SCANS.add(key);
+            }
             return;
         }
+        DEFERRED_CHUNK_SCANS.remove(key);
+        PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
         if (generatedAudit) {
             FORCED_CLEANUP_SCANS.add(key);
         }
@@ -1575,6 +1882,7 @@ public class ChunkPostProcessor {
         INFLIGHT_CHUNK_SCANS.remove(key);
         FORCED_CLEANUP_SCANS.remove(key);
         DEFERRED_CHUNK_SCANS.remove(key);
+        PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
         COMPLETED_CHUNKS.remove(key);
         CITY_CHUNK_CACHE.remove(key);
         PROTECTED_TREE_BLOCKS.remove(key);
@@ -1588,7 +1896,9 @@ public class ChunkPostProcessor {
         COMPLETED_CHUNKS.clear();
         GENERATED_AUDIT_CHUNKS.clear();
         DEFERRED_CHUNK_SCANS.clear();
+        PREFILTERED_DEFERRED_CHUNK_SCANS.clear();
         GENERATED_SURFACE_RECONCILIATION.clear();
+        SURFACE_RECONCILE_GATE.clear();
         PENDING_FLOATING.clear();
         SHADOW_REMOVAL_QUEUE.clear();
         CITY_CHUNK_CACHE.clear();
@@ -1639,37 +1949,14 @@ public class ChunkPostProcessor {
             return;
         }
         if (ConfigManager.CITY_BLEND_ENABLED && GENERATED_SURFACE_RECONCILIATION.size() < 8192) {
-            GENERATED_SURFACE_RECONCILIATION.add(chunkKey(dimension.location(), chunkX, chunkZ));
+            GENERATED_SURFACE_RECONCILIATION.putIfAbsent(chunkKey(dimension.location(), chunkX, chunkZ), 0L);
+            SURFACE_RECONCILE_GATE.clear();
         }
         if (ConfigManager.ENABLE_FLOATING_VEGETATION_REMOVAL && ENABLE_FLOATING_SCAN
             && GENERATED_AUDIT_CHUNKS.size() < 8192) {
             ChunkScanKey key = chunkKey(dimension.location(), chunkX, chunkZ);
             GENERATED_AUDIT_CHUNKS.add(key);
             DEFERRED_CHUNK_SCANS.add(key);
-        }
-    }
-
-    private static void queueGeneratedVegetationChecks(ServerLevel level, LevelChunk chunk) {
-        if (level == null || chunk == null) {
-            return;
-        }
-        int minBuild = level.getMinBuildHeight();
-        int maxBuild = level.getMaxBuildHeight() - 1;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int localX = 0; localX < 16; localX++) {
-            for (int localZ = 0; localZ < 16; localZ++) {
-                int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, localX, localZ);
-                int fromY = Math.max(minBuild, surface - 32);
-                int toY = Math.min(maxBuild, surface + 12);
-                for (int y = fromY; y <= toY; y++) {
-                    BlockState state = chunk.getBlockState(pos.set(
-                        chunk.getPos().getMinBlockX() + localX, y,
-                        chunk.getPos().getMinBlockZ() + localZ));
-                    if (shouldWatchFloatingCandidate(state)) {
-                        enqueueFloatingCheck(level, pos.immutable());
-                    }
-                }
-            }
         }
     }
 
@@ -1777,8 +2064,12 @@ public class ChunkPostProcessor {
             + ", chunkScans=" + CHUNK_SCAN_PROGRESS.size()
             + ", deferredChunkScans=" + DEFERRED_CHUNK_SCANS.size()
             + ", generatedAudits=" + GENERATED_AUDIT_CHUNKS.size()
-            + ", scanDeferrals=" + CHUNK_SCAN_DEFERRALS.get()
+            + ", scanDeferrals=" + CHUNK_SCAN_DEFERRALS.get() + ", leafChunkMarks=" + LEAF_CHUNK_MARKS.get() + ", islands=" + (org.admany.lc2h.worldgen.cleanup.FloatingIslandDryRun.ENABLED ? org.admany.lc2h.worldgen.cleanup.FloatingIslandDryRun.diagnostics() : "off") + ", survivalByBlock{" + survivalBreakdown() + "}, survivalChecked=" + SURVIVAL_CHECKED.get() + ", survivalRemoved=" + SURVIVAL_REMOVED.get()
             + ", fixed=" + FIXED_FLOATING
+            + ", enqueued=" + FLOATING_ENQUEUED.get()
+            + ", enqueuedAttachmentFromWorldgen=" + FLOATING_ENQUEUED_ATTACHMENT.get()
+            + ", peakPending=" + FLOATING_PEAK_PENDING.get()
+            + ", overflowEntries=" + FLOATING_OVERFLOW_ENTRIES.get()
             + ", retries=" + FLOATING_CHECK_RETRIES.get()
             + ", retryDrops=" + FLOATING_CHECK_RETRY_DROPS.get()
             + ", anchorMemoHits=" + FLOATING_ANCHOR_MEMO_HITS.get()
@@ -1791,19 +2082,33 @@ public class ChunkPostProcessor {
             return;
         }
         ResourceLocation dimension = level.dimension().location();
+        long tick = level.getServer().getTickCount();
+        Long gate = SURFACE_RECONCILE_GATE.get(dimension);
+        if (gate != null && tick < gate) {
+            return;
+        }
+        long nextTick = Long.MAX_VALUE;
+        boolean capped = false;
         int processed = 0;
-        for (ChunkScanKey key : GENERATED_SURFACE_RECONCILIATION) {
+        for (Map.Entry<ChunkScanKey, Long> entry : GENERATED_SURFACE_RECONCILIATION.entrySet()) {
             if (processed >= MAX_SURFACE_RECONCILES_PER_TICK) {
+                capped = true;
                 break;
             }
+            ChunkScanKey key = entry.getKey();
             if (!dimension.equals(key.dimension())) {
                 continue;
             }
-            LevelChunk chunk = level.getChunkSource().getChunkNow(key.chunkX(), key.chunkZ());
-            if (chunk == null) {
+            long retryTick = entry.getValue();
+            if (tick < retryTick) {
+                nextTick = Math.min(nextTick, retryTick);
                 continue;
             }
-            if (chunk.getStatus() != ChunkStatus.FULL) {
+            LevelChunk chunk = level.getChunkSource().getChunkNow(key.chunkX(), key.chunkZ());
+            if (chunk == null || chunk.getStatus() != ChunkStatus.FULL) {
+                long retry = tick + SURFACE_RECONCILE_BACKOFF_TICKS;
+                entry.setValue(retry);
+                nextTick = Math.min(nextTick, retry);
                 continue;
             }
             try {
@@ -1811,6 +2116,7 @@ public class ChunkPostProcessor {
                 GENERATED_SURFACE_RECONCILIATION.remove(key);
                 processed++;
             } catch (Throwable failure) {
+                nextTick = tick + 1;
                 // Retry after a transient block or biome failure.
                 long failures = SNOW_RECONCILE_FAILURES.incrementAndGet();
                 if (failures <= 3 || (failures & 255L) == 0L) {
@@ -1818,6 +2124,10 @@ public class ChunkPostProcessor {
                         key.chunkX(), key.chunkZ(), failure.toString());
                 }
             }
+        }
+        if (!capped) {
+            SURFACE_RECONCILE_GATE.put(dimension,
+                nextTick == Long.MAX_VALUE ? tick + SURFACE_RECONCILE_BACKOFF_TICKS : nextTick);
         }
     }
 
@@ -1881,7 +2191,7 @@ public class ChunkPostProcessor {
             }
         }
 
-        if (avgTick > TICK_TIME_BUDGET_MS) {
+        if (avgTick > TICK_TIME_BUDGET_MS && CHUNK_SCAN_PROGRESS.size() < QUEUE_ALERT_THRESHOLD / 2) {
             return;
         }
 
@@ -1910,12 +2220,13 @@ public class ChunkPostProcessor {
             int chunkX = key.chunkX();
             int chunkZ = key.chunkZ();
 
-            if (!level.hasChunk(chunkX, chunkZ)) {
-                continue;
-            }
-
-            LevelChunk chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
+            LevelChunk chunk = level.hasChunk(chunkX, chunkZ) ? level.getChunkSource().getChunkNow(chunkX, chunkZ) : null;
             if (chunk == null) {
+                if (!INFLIGHT_CHUNK_SCANS.contains(key)) {
+                    CHUNK_SCAN_PROGRESS.remove(key);
+                    GENERATED_AUDIT_CHUNKS.remove(key);
+                    FORCED_CLEANUP_SCANS.remove(key);
+                }
                 continue;
             }
             ScanCursor cursor = entry.getValue();
@@ -1938,7 +2249,7 @@ public class ChunkPostProcessor {
                 GENERATED_AUDIT_CHUNKS.remove(key);
                 FORCED_CLEANUP_SCANS.remove(key);
                 clearFloatingOverflowChunk(key);
-                it.remove();
+                CHUNK_SCAN_PROGRESS.remove(key);
             } else {
                 entry.setValue(next);
             }
@@ -1969,6 +2280,9 @@ public class ChunkPostProcessor {
 
         ScanCursor current = cursor;
         int samples = 0;
+        int checkedSection = -1;
+        boolean sectionInteresting = false;
+        java.util.IdentityHashMap<BlockState, Boolean> watchedStates = new java.util.IdentityHashMap<>();
         try {
         while (samples < budget) {
             if (System.nanoTime() > deadlineNs) {
@@ -1987,7 +2301,11 @@ public class ChunkPostProcessor {
                 continue;
             }
             LevelChunkSection section = sections[sectionIndex];
-            if (!sectionHasInterestingBlocks(section, floatingScanEnabled, doubleBlockEnabled)) {
+            if (sectionIndex != checkedSection) {
+                checkedSection = sectionIndex;
+                sectionInteresting = sectionHasInterestingBlocks(section, floatingScanEnabled, doubleBlockEnabled);
+            }
+            if (!sectionInteresting) {
                 int nextY = minY + sectionIndex * 16 + 16;
                 current = new ScanCursor(0, Math.max(nextY, current.y + 1), 0);
                 continue;
@@ -2001,7 +2319,17 @@ public class ChunkPostProcessor {
             }
             BlockPos.MutableBlockPos pos = null;
 
-            if (floatingScanEnabled && shouldWatchFloatingCandidate(state)) {
+            if (floatingScanEnabled && isSurvivalCandidate(state) && !watchedStates.computeIfAbsent(state, ChunkPostProcessor::shouldWatchFloatingCandidate)) {
+                pos = LOCAL_SCAN_POS.get();
+                pos.set(baseX + current.x, current.y, baseZ + current.z);
+                if (shouldRemoveBySurvivalRule(level, pos, state)) {
+                    FIXED_FLOATING += removeFloatingCandidate(level, pos, state);
+                } else if (!hasLoadedNeighborhood(level, pos)) {
+                    queueFloatingOverflowChunk(PENDING_FLOATING.computeIfAbsent(level.dimension(), k -> new PendingCheckQueue()), pos);
+                }
+            }
+
+            if (floatingScanEnabled && watchedStates.computeIfAbsent(state, ChunkPostProcessor::shouldWatchFloatingCandidate)) {
                 pos = LOCAL_SCAN_POS.get();
                 pos.set(baseX + current.x, current.y, baseZ + current.z);
                 long floatingStartNs = System.nanoTime();
@@ -2037,7 +2365,9 @@ public class ChunkPostProcessor {
 
     private static void submitAsyncScan(ServerLevel level, ChunkScanKey key, LevelChunk chunk, ScanCursor cursor,
                                         boolean floatingScanEnabled, boolean forcedCleanup, int sampleBudget) {
-        int budget = Math.max(MIN_SAMPLES_PER_TASK, Math.min(SAMPLES_PER_CHUNK, sampleBudget));
+        int budget = forcedCleanup
+            ? FORCED_SAMPLES_PER_TASK
+            : Math.max(MIN_SAMPLES_PER_TASK, Math.min(SAMPLES_PER_CHUNK, sampleBudget));
         CpuBatchScheduler.submit("chunk_post_scan", () -> {
             long startNs = System.nanoTime();
             try {
@@ -2060,10 +2390,13 @@ public class ChunkPostProcessor {
         int baseZ = chunk.getPos().getMinBlockZ();
         LevelChunkSection[] sections = chunk.getSections();
         boolean doubleBlockEnabled = ConfigManager.ENABLE_ASYNC_DOUBLE_BLOCK_BATCHER;
-        int budget = Math.max(MIN_SAMPLES_PER_TASK, Math.min(SAMPLES_PER_CHUNK, sampleBudget));
+        int budget = forcedCleanup ? Math.max(MIN_SAMPLES_PER_TASK, sampleBudget) : Math.max(MIN_SAMPLES_PER_TASK, Math.min(SAMPLES_PER_CHUNK, sampleBudget));
 
         ScanCursor current = cursor;
         int samples = 0;
+        int checkedSection = -1;
+        boolean sectionInteresting = false;
+        java.util.IdentityHashMap<BlockState, Boolean> watchedStates = new java.util.IdentityHashMap<>();
         List<Long> floating = null;
         List<Long> doubleBlocks = null;
 
@@ -2083,7 +2416,11 @@ public class ChunkPostProcessor {
                 continue;
             }
             LevelChunkSection section = sections[sectionIndex];
-            if (!sectionHasInterestingBlocks(section, floatingScanEnabled, doubleBlockEnabled)) {
+            if (sectionIndex != checkedSection) {
+                checkedSection = sectionIndex;
+                sectionInteresting = sectionHasInterestingBlocks(section, floatingScanEnabled, doubleBlockEnabled);
+            }
+            if (!sectionInteresting) {
                 int nextY = minY + sectionIndex * 16 + 16;
                 current = new ScanCursor(0, Math.max(nextY, current.y + 1), 0);
                 continue;
@@ -2104,7 +2441,27 @@ public class ChunkPostProcessor {
             }
             BlockPos.MutableBlockPos pos = null;
 
-            if (floatingScanEnabled && shouldWatchFloatingCandidate(state)) {
+            if (floatingScanEnabled && isSurvivalCandidate(state) && !watchedStates.computeIfAbsent(state, ChunkPostProcessor::shouldWatchFloatingCandidate)) {
+                int lx = current.x;
+                int ly = current.y;
+                int lz = current.z;
+                if (lx > 0 && lx < 15 && lz > 0 && lz < 15) {
+                    boolean isolated = isSurvivalIsolated(getChunkLocalState(chunk, sections, lx - 1, ly, lz))
+                        && isSurvivalIsolated(getChunkLocalState(chunk, sections, lx + 1, ly, lz))
+                        && isSurvivalIsolated(getChunkLocalState(chunk, sections, lx, ly, lz - 1))
+                        && isSurvivalIsolated(getChunkLocalState(chunk, sections, lx, ly, lz + 1))
+                        && isSurvivalIsolated(getChunkLocalState(chunk, sections, lx, ly - 1, lz))
+                        && isSurvivalIsolated(getChunkLocalState(chunk, sections, lx, ly + 1, lz));
+                    if (isolated) {
+                        if (floating == null) {
+                            floating = new java.util.ArrayList<>();
+                        }
+                        floating.add(BlockPos.asLong(baseX + lx, ly, baseZ + lz));
+                    }
+                }
+            }
+
+            if (floatingScanEnabled && watchedStates.computeIfAbsent(state, ChunkPostProcessor::shouldWatchFloatingCandidate)) {
                 pos = LOCAL_SCAN_POS.get();
                 pos.set(baseX + current.x, current.y, baseZ + current.z);
                 BlockPos.MutableBlockPos below = LOCAL_BELOW_POS.get();
@@ -2180,6 +2537,7 @@ public class ChunkPostProcessor {
         }
 
         ArtifactAnchorMemo anchorMemo = new ArtifactAnchorMemo();
+        boolean edgeIncomplete = false;
         for (Long posLong : result.floating()) {
             if (posLong == null) {
                 continue;
@@ -2187,11 +2545,16 @@ public class ChunkPostProcessor {
             BlockPos pos = BlockPos.of(posLong);
             BlockState state = getLoadedState(level, pos);
             if (state == null || !hasLoadedNeighborhood(level, pos)) {
-                enqueueFloatingCheck(level, pos);
+                if (state != null) {
+                    edgeIncomplete = true;
+                } else {
+                    enqueueFloatingCheck(level, pos);
+                }
                 continue;
             }
             long floatingStartNs = System.nanoTime();
-            boolean remove = shouldRemoveFloatingCandidate(level, pos, state, anchorMemo);
+            boolean remove = shouldRemoveFloatingCandidate(level, pos, state, anchorMemo)
+                || (!shouldWatchFloatingCandidate(state) && shouldRemoveBySurvivalRule(level, pos, state));
             TIMING_APPLY_FLOATING_CANDIDATE.record(System.nanoTime() - floatingStartNs);
             if (remove) {
                 FIXED_FLOATING += removeFloatingCandidate(level, pos, state);
@@ -2215,6 +2578,12 @@ public class ChunkPostProcessor {
         }
 
         if (result.next() == null) {
+            if (edgeIncomplete && EDGE_RETRIES.merge(key, 1, Integer::sum) <= EDGE_RETRY_LIMIT) {
+                deferChunkScan(key);
+            }
+            if (org.admany.lc2h.worldgen.cleanup.FloatingIslandDryRun.ENABLED) {
+                org.admany.lc2h.worldgen.cleanup.FloatingIslandDryRun.scan(level, chunk);
+            }
             markChunkComplete(chunk);
             GENERATED_AUDIT_CHUNKS.remove(key);
             CHUNK_SCAN_PROGRESS.remove(key);
@@ -2252,6 +2621,9 @@ public class ChunkPostProcessor {
         int deferredTrees = DeferredTreeQueue.pendingCountAll() + DeferredTreeQueue.readyCountAll();
         if (CHUNK_SCAN_PROGRESS.size() >= QUEUE_ALERT_THRESHOLD || deferredTrees >= 96) {
             value = Math.max(1, value / 2);
+        }
+        if (ENABLE_THREADED_SCAN) {
+            value = Math.max(value, Math.min(ASYNC_DISPATCH_CAP, 4 + CHUNK_SCAN_PROGRESS.size() / 64));
         }
         return value;
     }
@@ -2553,7 +2925,7 @@ public class ChunkPostProcessor {
             if (doubleBlockEnabled && hasDoubleHalf(state)) {
                 return true;
             }
-            return floatingScanEnabled && shouldWatchFloatingCandidate(state);
+            return floatingScanEnabled && (shouldWatchFloatingCandidate(state) || isSurvivalCandidate(state));
         });
     }
 
@@ -2601,7 +2973,7 @@ public class ChunkPostProcessor {
     }
 
     private static boolean hasDoubleHalf(BlockState state) {
-        return state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF);
+        return (blockFlags(state.getBlock()) & FLAG_DOUBLE_HALF) != 0;
     }
 
     private static void repairDoubleHalf(ServerLevel level, BlockPos pos, BlockState state) {
@@ -2771,13 +3143,6 @@ public class ChunkPostProcessor {
             LOGGED_QUEUE_HARD_LIMIT.set(false);
         }
 
-        try {
-            if (level.getServer().getPlayerCount() == 0 && backlog >= QUEUE_ALERT_THRESHOLD) {
-                return false;
-            }
-        } catch (Throwable ignored) {
-        }
-
         if (!shouldEnqueueChunkScan(key)) {
             return false;
         }
@@ -2817,39 +3182,46 @@ public class ChunkPostProcessor {
         }
         ResourceLocation dimension = level.dimension().location();
         int processed = 0;
+        int attempted = 0;
         for (ChunkScanKey key : DEFERRED_CHUNK_SCANS) {
-            if (processed >= MAX_DEFERRED_CHUNK_SCANS_PER_TICK) {
+            if (processed >= MAX_DEFERRED_CHUNK_SCANS_PER_TICK
+                || attempted >= MAX_DEFERRED_CHUNK_SCAN_ATTEMPTS_PER_TICK) {
                 break;
             }
             if (!dimension.equals(key.dimension())) {
                 continue;
             }
+            if (CHUNK_SCAN_PROGRESS.containsKey(key) || INFLIGHT_CHUNK_SCANS.contains(key)) {
+                DEFERRED_CHUNK_SCANS.remove(key);
+                PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
+                continue;
+            }
+            attempted++;
             LevelChunk chunk = level.getChunkSource().getChunkNow(key.chunkX(), key.chunkZ());
             if (chunk == null) {
                 DEFERRED_CHUNK_SCANS.remove(key);
+                PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
                 continue;
             }
             boolean generatedAudit = GENERATED_AUDIT_CHUNKS.contains(key);
             boolean floatingEnabled = ConfigManager.ENABLE_FLOATING_VEGETATION_REMOVAL && ENABLE_FLOATING_SCAN;
             boolean doubleBlockEnabled = ConfigManager.ENABLE_AUTOMATIC_CHUNK_SCANS
                 && ConfigManager.ENABLE_ASYNC_DOUBLE_BLOCK_BATCHER;
-            if (generatedAudit && VineClusterCleaner.isFloatingCleanupEnabled()) {
-                try {
-                    VineClusterCleaner.cleanVinesOnFirstLoad(level, chunk);
-                } catch (Throwable failure) {
-                    LCLogger.debug("ChunkPostProcessor: generated vegetation retry deferred: {}", failure.toString());
+            if (!PREFILTERED_DEFERRED_CHUNK_SCANS.contains(key)) {
+                if (!chunkHasInterestingBlocks(chunk, floatingEnabled, doubleBlockEnabled)) {
+                    GENERATED_AUDIT_CHUNKS.remove(key);
+                    FORCED_CLEANUP_SCANS.remove(key);
+                    COMPLETED_CHUNKS.add(key);
+                    DEFERRED_CHUNK_SCANS.remove(key);
+                    PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
+                    processed++;
+                    continue;
                 }
-            }
-            if (!chunkHasInterestingBlocks(chunk, floatingEnabled, doubleBlockEnabled)) {
-                GENERATED_AUDIT_CHUNKS.remove(key);
-                FORCED_CLEANUP_SCANS.remove(key);
-                COMPLETED_CHUNKS.add(key);
-                DEFERRED_CHUNK_SCANS.remove(key);
-                processed++;
-                continue;
+                PREFILTERED_DEFERRED_CHUNK_SCANS.add(key);
             }
             if (tryQueueChunkScan(level, chunk, key, generatedAudit)) {
                 DEFERRED_CHUNK_SCANS.remove(key);
+                PREFILTERED_DEFERRED_CHUNK_SCANS.remove(key);
                 processed++;
             }
         }
@@ -2899,6 +3271,18 @@ public class ChunkPostProcessor {
         if (level == null) {
             return 0;
         }
+        int backlog = CHUNK_SCAN_PROGRESS.size();
+        if (backlog >= MAX_QUEUE) {
+            return 0;
+        }
+        if (backlog >= QUEUE_ALERT_THRESHOLD) {
+            try {
+                if (ServerTickLoad.shouldPauseNonCritical(server)) {
+                    return 0;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         int scheduled = 0;
         ResourceLocation dimension = level.dimension().location();
         for (Long packedChunk : bucket.overflowChunks) {
@@ -2921,18 +3305,28 @@ public class ChunkPostProcessor {
                 continue;
             }
             COMPLETED_CHUNKS.remove(key);
-            boolean doubleBlockEnabled = ConfigManager.ENABLE_ASYNC_DOUBLE_BLOCK_BATCHER;
-            if (!chunkHasInterestingBlocks(chunk, true, doubleBlockEnabled)) {
-                bucket.overflowChunks.remove(packedChunk);
-                COMPLETED_CHUNKS.add(key);
-                continue;
-            }
             if (tryQueueChunkScan(level, chunk, key, true)) {
                 bucket.overflowChunks.remove(packedChunk);
                 scheduled++;
             }
         }
         return scheduled;
+    }
+
+    private static final AtomicLong LEAF_CHUNK_MARKS = new AtomicLong();
+
+    private static void markLeafChunkForAudit(ServerLevel level, BlockPos pos) {
+        if (!ConfigManager.ENABLE_FLOATING_VEGETATION_REMOVAL || !ENABLE_FLOATING_SCAN) {
+            return;
+        }
+        ResourceKey<Level> dimension = level.dimension();
+        PendingCheckQueue bucket = PENDING_FLOATING.computeIfAbsent(dimension, k -> new PendingCheckQueue());
+        bucket.dimensionKey = dimension;
+        bucket.level = level;
+        if (queueFloatingOverflowChunk(bucket, pos)) {
+            LEAF_CHUNK_MARKS.incrementAndGet();
+            FLOATING_DRAIN_REQUESTED.set(true);
+        }
     }
 
     private static void enqueueFloatingCheck(ServerLevel level, BlockPos pos) {
@@ -2952,8 +3346,13 @@ public class ChunkPostProcessor {
             return;
         }
         int pending = bucket.size.incrementAndGet();
+        FLOATING_ENQUEUED.incrementAndGet();
+        long peak;
+        while (pending > (peak = FLOATING_PEAK_PENDING.get()) && !FLOATING_PEAK_PENDING.compareAndSet(peak, pending)) {
+        }
         long nowTick = level.getServer() == null ? 0L : level.getServer().getTickCount();
         if (pending > MAX_PENDING_FLOATING_CHECKS) {
+            FLOATING_OVERFLOW_ENTRIES.incrementAndGet();
             bucket.size.decrementAndGet();
             if (queueFloatingOverflowChunk(bucket, pos)) {
                 bucket.dedupe.remove(packed);
@@ -3029,6 +3428,12 @@ public class ChunkPostProcessor {
                     || !bucket.overflowChunks.isEmpty();
                 continue;
             }
+            synchronized (bucket.delayed) {
+                PendingFloatingCheck due;
+                while ((due = bucket.delayed.peek()) != null && due.notBeforeTick <= currentTick) {
+                    bucket.queue.add(bucket.delayed.poll());
+                }
+            }
             int examined = Math.max(0, bucket.size.get());
             while (remainingBudget > 0 && examined-- > 0) {
                 PendingFloatingCheck check = bucket.queue.poll();
@@ -3095,11 +3500,14 @@ public class ChunkPostProcessor {
             return;
         }
         int nextAttempt = previous.attempt + 1;
+        long delay;
         if (nextAttempt > MAX_FLOATING_CHECK_RETRIES) {
-            nextAttempt = 0;
+            nextAttempt = MAX_FLOATING_CHECK_RETRIES;
+            delay = MAX_FLOATING_RETRY_DELAY_TICKS;
+        } else {
+            delay = Math.min(MAX_FLOATING_RETRY_DELAY_TICKS,
+                1L << Math.min(6, Math.max(0, nextAttempt - 1)));
         }
-        long delay = Math.min(MAX_FLOATING_RETRY_DELAY_TICKS,
-            1L << Math.min(6, Math.max(0, nextAttempt - 1)));
         queueFloatingRetry(bucket,
             new PendingFloatingCheck(previous.packed, nextAttempt, 0L),
             currentTick,
@@ -3158,7 +3566,14 @@ public class ChunkPostProcessor {
             }
             bucket.overflow.add(new PendingFloatingCheck(check.packed, check.attempt, currentTick + delay));
         } else {
-            bucket.queue.add(new PendingFloatingCheck(check.packed, check.attempt, currentTick + delay));
+            PendingFloatingCheck deferred = new PendingFloatingCheck(check.packed, check.attempt, currentTick + delay);
+            if (delay > 0L) {
+                synchronized (bucket.delayed) {
+                    bucket.delayed.add(deferred);
+                }
+            } else {
+                bucket.queue.add(deferred);
+            }
         }
         FLOATING_CHECK_RETRIES.incrementAndGet();
         FLOATING_DRAIN_REQUESTED.set(true);
@@ -3431,15 +3846,6 @@ public class ChunkPostProcessor {
             || path.contains("foliage")
             || path.contains("needles")
             || path.contains("frond");
-    }
-
-    private static boolean isProtectedTreeBlock(ServerLevel level, BlockPos pos) {
-        if (level == null || pos == null) {
-            return false;
-        }
-        ChunkScanKey key = chunkKey(level.dimension().location(), pos.getX() >> 4, pos.getZ() >> 4);
-        java.util.concurrent.ConcurrentHashMap<Long, Boolean> protectedSet = PROTECTED_TREE_BLOCKS.get(key);
-        return protectedSet != null && protectedSet.containsKey(pos.asLong());
     }
 
     public static boolean isTreeProtectedBlockForDebug(BlockState state) {

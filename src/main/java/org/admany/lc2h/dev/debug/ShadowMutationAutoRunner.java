@@ -3,7 +3,6 @@ package org.admany.lc2h.dev.debug;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -13,7 +12,7 @@ import org.admany.lc2h.concurrency.async.Priority;
 import org.admany.lc2h.dev.diagnostics.CriticalMixinHookValidator;
 import org.admany.lc2h.worldgen.apply.ShadowBlockMutationApplier;
 import org.admany.lc2h.worldgen.lostcities.TreeCompatTracker;
-import org.admany.lc2h.world.cleanup.VineClusterCleaner;
+import org.admany.lc2h.worldgen.cleanup.VineClusterCleaner;
 import org.admany.lc2h.util.chunk.ChunkPostProcessor;
 import org.admany.lc2h.util.ResourceLocations;
 
@@ -22,7 +21,6 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ShadowMutationAutoRunner {
-
     private static final String AUTO_SCENARIO = System.getProperty("lc2h.shadowtest.auto", "").trim();
     private static final int AUTO_X = Integer.getInteger("lc2h.shadowtest.x", 0);
     private static final int AUTO_Y = Integer.getInteger("lc2h.shadowtest.y", 96);

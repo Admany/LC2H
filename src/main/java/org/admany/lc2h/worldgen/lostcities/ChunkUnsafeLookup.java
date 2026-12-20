@@ -5,7 +5,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
 final class ChunkUnsafeLookup {
-
     private final IDimensionInfo dimInfo;
     private final ResourceKey<Level> dim;
     private long[] keys = new long[32];

@@ -25,7 +25,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class DeferredTreeQueue {
-
     private static final Map<WorldGenScope.DimensionKey, DimensionQueue> QUEUES = new ConcurrentHashMap<>();
     private static final Map<WorldGenScope.DimensionKey, ConcurrentLinkedQueue<PendingTree>> READY_QUEUES = new ConcurrentHashMap<>();
     private static final Set<WorldGenScope.DimensionKey> DIRTY_DIMENSIONS = ConcurrentHashMap.newKeySet();
@@ -58,6 +57,8 @@ public final class DeferredTreeQueue {
     private static final class DimensionQueue {
         private final ConcurrentHashMap<Long, List<PendingTree>> buckets = new ConcurrentHashMap<>();
         private final AtomicInteger size = new AtomicInteger();
+        private final Object sweepLock = new Object();
+        private java.util.Iterator<Map.Entry<Long, List<PendingTree>>> sweepCursor;
     }
 
     public record CapturedBlock(
@@ -92,7 +93,7 @@ public final class DeferredTreeQueue {
         }
 
         public static PendingTree captured(BlockPos pos, List<CapturedBlock> blocks, ResourceKey<Level> dim, long seed) {
-            List<CapturedBlock> immutable = blocks == null ? Collections.emptyList() : List.copyOf(blocks);
+            List<CapturedBlock> immutable = CompactBlocks.copyOf(blocks);
             long now = System.currentTimeMillis();
             DeferredTreeCaptureContext.CaptureSource source = DeferredTreeCaptureContext.CaptureSource.VANILLA_TREE;
             long transactionId = TreeCompatTracker.deterministicTransactionId(dim, seed, pos, source);
@@ -106,7 +107,7 @@ public final class DeferredTreeQueue {
                                            ResourceKey<Level> dim,
                                            long seed,
                                            DeferredTreeCaptureContext.CaptureSource source) {
-            List<CapturedBlock> immutable = blocks == null ? Collections.emptyList() : List.copyOf(blocks);
+            List<CapturedBlock> immutable = CompactBlocks.copyOf(blocks);
             DeferredTreeCaptureContext.CaptureSource effective = source == null
                 ? DeferredTreeCaptureContext.CaptureSource.VANILLA_TREE
                 : source;
@@ -145,14 +146,6 @@ public final class DeferredTreeQueue {
         public PendingTree withRetry() {
             return new PendingTree(pos, blocks, config, feature, dim, touchedChunks, lifecycleId, seed, source,
                 createdAtMs, transactionId, mode, retryCount + 1, expiresAtMs);
-        }
-
-        public PendingTree capturedSubset(List<CapturedBlock> subset) {
-            List<CapturedBlock> immutable = subset == null ? Collections.emptyList() : List.copyOf(subset);
-            return new PendingTree(pos, immutable, null, null, dim, computeTouchedChunks(immutable),
-                lifecycleId, seed, source, createdAtMs,
-                TreeCompatTracker.deterministicTransactionId(dim, seed, pos, source),
-                ReplayMode.CAPTURED_MUTATION, retryCount, expiresAtMs);
         }
 
     }
@@ -226,10 +219,6 @@ public final class DeferredTreeQueue {
         enqueue(retried.dim(), retried);
     }
 
-    /**
-     * Requeue a tree after it has been removed from a ready queue and release
-     * the current retention exactly once. Requeue releases expired entries.
-     */
     public static void requeueAndRelease(PendingTree tree) {
         if (tree == null) {
             return;
@@ -323,10 +312,17 @@ public final class DeferredTreeQueue {
 
         List<PendingTree> ready = new ArrayList<>(Math.min(maxPromotions, 16));
         int checksRemaining = Math.max(1, maxChecks);
-        for (Map.Entry<Long, List<PendingTree>> entry : queue.buckets.entrySet()) {
+        synchronized (queue.sweepLock) {
+        java.util.Iterator<Map.Entry<Long, List<PendingTree>>> cursor = queue.sweepCursor;
+        if (cursor == null || !cursor.hasNext()) {
+            cursor = queue.buckets.entrySet().iterator();
+            queue.sweepCursor = cursor;
+        }
+        while (cursor.hasNext()) {
             if (checksRemaining <= 0 || ready.size() >= maxPromotions) {
                 break;
             }
+            Map.Entry<Long, List<PendingTree>> entry = cursor.next();
             List<PendingTree> bucket = entry.getValue();
             if (bucket == null || bucket.isEmpty()) {
                 continue;
@@ -369,6 +365,7 @@ public final class DeferredTreeQueue {
                     queue.buckets.remove(entry.getKey(), bucket);
                 }
             }
+        }
         }
         if (ready.isEmpty()) {
             return 0;
@@ -424,6 +421,14 @@ public final class DeferredTreeQueue {
     private static long[] computeTouchedChunks(List<CapturedBlock> blocks) {
         if (blocks == null || blocks.isEmpty()) {
             return new long[0];
+        }
+        if (blocks instanceof CompactBlocks compact) {
+            it.unimi.dsi.fastutil.longs.LongOpenHashSet unique = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(8);
+            for (int i = 0, n = compact.size(); i < n; i++) {
+                long packed = compact.positionAt(i);
+                unique.add(packChunk(BlockPos.getX(packed) >> 4, BlockPos.getZ(packed) >> 4));
+            }
+            return unique.toLongArray();
         }
         Set<Long> seenChunks = new HashSet<>();
         for (CapturedBlock block : blocks) {
@@ -823,7 +828,6 @@ public final class DeferredTreeQueue {
     }
 
     public static boolean isDeferredReplayEnabled() {
-        // Captured trees must remain replayable after crossing an LC boundary.
         return true;
     }
 

@@ -11,15 +11,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Keeps Lost Cities' later terrain/block pass on the exact floor selected by
- * the authoritative Minecraft density plan. This hook does not shape terrain
- * or run an independent detector.
- */
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public class MixinCityEdgeBlend {
-
-    /** Optional compatibility bridge for the late Lost Cities floor pass. */
     @Unique
     private static final boolean LC2H_FLOOR_BRIDGE_ENABLED = Boolean.parseBoolean(
         System.getProperty("lc2h.terrain.floorBridge", "false"));

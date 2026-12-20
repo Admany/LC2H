@@ -10,7 +10,6 @@ import java.util.Map;
 
 @Mixin(value = Highway.class, remap = false)
 public abstract class MixinHighwayNullGuard {
-
     @Redirect(
         method = "getHighwayLevel",
         at = @At(

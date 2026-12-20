@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Pseudo
 @Mixin(targets = "dev.corgitaco.ohthetreesyoullgrow.world.level.levelgen.feature.TreeFromStructureNBTFeatureV2", remap = false)
 public class MixinTreeFromStructureNBTFeatureV2Midgard {
-
     @Unique
     private static final ThreadLocal<Boolean> LC2H_CAPTURE_STARTED = ThreadLocal.withInitial(() -> false);
 

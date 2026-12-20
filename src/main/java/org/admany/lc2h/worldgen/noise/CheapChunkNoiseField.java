@@ -6,7 +6,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 public final class CheapChunkNoiseField {
-
     private static final long TTL_MS = Math.max(30_000L,
         Long.getLong("lc2h.noise.fieldTtlMs", TimeUnit.MINUTES.toMillis(10)));
     private static final int PRUNE_SCAN = Math.max(128,

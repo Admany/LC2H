@@ -14,7 +14,7 @@ import org.admany.lc2h.data.cache.CacheBudgetManager;
 import org.admany.lc2h.data.cache.CombinedCacheBudgetManager;
 import org.admany.lc2h.data.cache.LostCitiesCacheBridge;
 import org.admany.lc2h.data.cache.LostCitiesCacheBudgetManager;
-import org.admany.lc2h.log.LCLogger;
+import org.admany.lc2h.util.log.LCLogger;
 import org.admany.lc2h.worldgen.lostcities.LostCitiesStreetModePolicy;
 import org.admany.lc2h.worldgen.terrain.CityShiftField;
 import org.admany.lc2h.util.ResourceLocations;
@@ -33,18 +33,16 @@ public class ConfigManager {
 
     public static final String DEFAULT_GLOW_LICHEN_ID = "minecraft:glow_lichen";
     public static final String IMMERSIVE_WEATHERING_FROST_ID = "immersive_weathering:frost";
-    /** Normalized block ids used by the floating-vegetation cleanup. */
+
     private static volatile Set<String> FLOATING_VEGETATION_IDS = Set.of(DEFAULT_GLOW_LICHEN_ID);
 
     public static boolean ENABLE_ASYNC_DOUBLE_BLOCK_BATCHER = true;
     public static boolean ENABLE_AUTOMATIC_CHUNK_SCANS = false;
-    public static boolean REJECT_STRUCTURES_IN_CITY_CHUNKS = false;
     public static int CITY_STRUCTURE_REJECTION_BUFFER_CHUNKS = 0;
-    public static boolean CITY_VERTICAL_TERRAIN_CLEARANCE = false;
     public static boolean ENABLE_LOSTCITIES_GENERATION_LOCK = true;
     public static boolean ENABLE_LOSTCITIES_PART_SLICE_COMPAT = true;
     public static String LOSTCITIES_STREET_GENERATION_MODE = "HIERARCHICAL_GRID_V1";
-    // Terrain smoothing is enabled by default but remains a live user setting.
+
     public static boolean CITY_BLEND_ENABLED = true;
     public static int CITY_BLEND_WIDTH = 36;
     public static double CITY_BLEND_SOFTNESS = 1.4;
@@ -66,8 +64,6 @@ public class ConfigManager {
     public static int LOSTCITIES_CACHE_TTL_MINUTES = 10;
     public static int LOSTCITIES_CACHE_DISK_TTL_HOURS = 2;
 
-    // Trees crossing an LC edge are captured and replayed safely. This stays on.
-    public static boolean CITY_BLEND_CLEAR_TREES = true;
     public static boolean CITY_BLEND_TREE_SEAM_FIX = true;
     public static int CITY_BLEND_TREE_SEAM_BUFFER = 3;
     public static float TREE_SEAM_RADIUS_MULTIPLIER = 1.0f;
@@ -91,20 +87,14 @@ public class ConfigManager {
     public static class Config {
         public boolean enableAsyncDoubleBlockBatcher = true;
         public boolean enableAutomaticChunkScans = false;
-        public boolean rejectStructuresInCityChunks = false;
         public int cityStructureRejectionBufferChunks = 0;
-    // Kept so old config files still migrate. Native LC terrain correction owns hills now.
-        public boolean cityVerticalTerrainClearance = false;
+
         public boolean enableLostCitiesGenerationLock = true;
         public boolean enableLostCitiesPartSliceCompat = true;
         public String lostCitiesStreetGenerationMode = "HIERARCHICAL_GRID_V1";
         public boolean enableCacheStatsLogging = true;
         public boolean enableFloatingVegetationRemoval = true;
-        /**
-         * Additional block ids treated as attachment vegetation by the
-         * post-generation cleanup.  Keep this data-driven so modded blocks
-         * do not require another LC2H release just to become eligible.
-         */
+
         public java.util.List<String> floatingVegetationAdditionalBlocks =
             new java.util.ArrayList<>(java.util.List.of(
                 DEFAULT_GLOW_LICHEN_ID));
@@ -122,14 +112,10 @@ public class ConfigManager {
         public int cacheLostCitiesTtlMinutes = 10;
         public int cacheLostCitiesDiskTtlHours = 2;
 
-        // City edge blending
-        // Enabled by default and applied live from the config screen.
         public boolean cityBlendEnabled = true;
         public int cityBlendWidth = 36;
         public double cityBlendSoftness = 1.4;
 
-        // City edge tree handling
-        public boolean cityBlendClearTrees = true;
         public boolean cityBlendTreeSeamFix = true;
         public int cityBlendTreeSeamBuffer = 3;
         public float treeSeamRadiusMultiplier = 1.0f;
@@ -181,7 +167,6 @@ public class ConfigManager {
             Config merged = new Config();
             try {
                 for (java.lang.reflect.Field field : Config.class.getFields()) {
-            // Merge only fields present in the file so new defaults survive upgrades.
                     if (userFields.has(field.getName())) {
                         field.set(merged, field.get(userConfig));
                     }
@@ -190,11 +175,8 @@ public class ConfigManager {
                 LCLogger.error("[LC2H] [Config] ❌ Failed to merge config fields: " + e.getMessage());
             }
 
-            // Retire the old terrain-clear and tree-rejection options.
-            merged.cityVerticalTerrainClearance = false;
-            merged.cityBlendClearTrees = true;
             merged.cityBlendTreeSeamFix = true;
-            // Normalize hand-edited planner values while migrating the file.
+
             merged.lostCitiesStreetGenerationMode = LostCitiesStreetModePolicy.normalizeValue(merged.lostCitiesStreetGenerationMode);
             merged.floatingVegetationAdditionalBlocks = normalizeFloatingVegetationBlocks(
                 merged.floatingVegetationAdditionalBlocks);
@@ -207,7 +189,6 @@ public class ConfigManager {
         }
     }
 
-    /** Return the built-in attachment blocks available in this pack. */
     public static List<String> defaultFloatingVegetationBlocks() {
         LinkedHashSet<String> defaults = new LinkedHashSet<>();
         defaults.add(DEFAULT_GLOW_LICHEN_ID);
@@ -217,12 +198,10 @@ public class ConfigManager {
                 defaults.add(IMMERSIVE_WEATHERING_FROST_ID);
             }
         } catch (Throwable ignored) {
-            // Registries may not be ready during early config loading.
         }
         return List.copyOf(defaults);
     }
 
-    /** Normalize configured ids and add the built-in defaults. */
     public static List<String> normalizeFloatingVegetationBlocks(Collection<?> configured) {
         LinkedHashSet<String> normalized = new LinkedHashSet<>(defaultFloatingVegetationBlocks());
         if (configured != null) {
@@ -234,7 +213,7 @@ public class ConfigManager {
                 if (value.isEmpty()) {
                     continue;
                 }
-                // The UI accepts comma- or newline-separated values.
+
                 for (String token : value.split("[,\\r\\n]+")) {
                     String id = token.trim();
                     if (!id.isEmpty() && ResourceLocations.tryParse(id) != null) {
@@ -250,7 +229,6 @@ public class ConfigManager {
         return normalizeFloatingVegetationBlocks(text == null ? List.of() : List.of(text));
     }
 
-    /** Return normalized ids used by the cleanup pass. */
     public static Set<String> floatingVegetationIds() {
         return FLOATING_VEGETATION_IDS;
     }
@@ -264,15 +242,11 @@ public class ConfigManager {
             return true;
         }
         if (IMMERSIVE_WEATHERING_FROST_ID.equals(normalized)) {
-            // The config is loaded before some mod registries are complete.
-            // Recognize the built-in id without touching the registry from a
-            // cleanup worker; a frost state can only exist when IW is present.
             return true;
         }
         return FLOATING_VEGETATION_IDS.contains(normalized);
     }
 
-    /** Return malformed UI tokens so the screen can show an input warning. */
     public static List<String> invalidFloatingVegetationTokens(String text) {
         if (text == null || text.isBlank()) {
             return List.of();
@@ -291,7 +265,6 @@ public class ConfigManager {
         return String.join(", ", normalizeFloatingVegetationBlocks(configured));
     }
 
-    /** Refresh registry-dependent defaults after Forge registration. */
     public static void refreshFloatingVegetationDefaults() {
         if (CONFIG == null) {
             FLOATING_VEGETATION_IDS = Set.of(DEFAULT_GLOW_LICHEN_ID);
@@ -315,12 +288,10 @@ public class ConfigManager {
         }
 
         java.util.Map<String, String> comments = new java.util.LinkedHashMap<>();
-        // General Settings
+
         comments.put("enableAsyncDoubleBlockBatcher", "Enable async batching for double blocks");
         comments.put("enableAutomaticChunkScans", "Scan every loaded chunk for legacy floating/double-block cleanup. Expensive in large modpacks and disabled by default; use /lc2h cleanup chunk for targeted repair.");
-        comments.put("rejectStructuresInCityChunks", "Legacy broad structure toggle. LC2H always keeps the complete-start collision guard active so vanilla and modded structures cannot be cut by city boundaries.");
         comments.put("cityStructureRejectionBufferChunks", "Extra non-city chunk ring kept clear around cities when rejecting structures (0-4).");
-        comments.put("cityVerticalTerrainClearance", "Retired compatibility field. LC2H always preserves native Lost Cities terrain shaping.");
         comments.put("enableLostCitiesGenerationLock", "Recommended: serialize nearby Lost Cities chunk-gen to avoid bugged/duplicated chunks (may reduce max throughput)");
         comments.put("enableLostCitiesPartSliceCompat", "Recommended: prevent crashes from broken/invalid Lost Cities building parts (safe bounds checks)");
         comments.put("lostCitiesStreetGenerationMode", "Lost Cities street planner. The 7.5.x grid is the default. ChaosZPack profiles automatically use LEGACY. Applies to chunks planned after saving without a restart.");
@@ -341,11 +312,9 @@ public class ConfigManager {
         comments.put("cacheLostCitiesTtlMinutes", "Lost Cities RAM cache TTL (minutes).");
         comments.put("cacheLostCitiesDiskTtlHours", "Lost Cities disk cache TTL (hours).");
 
-        // City edge blending
         comments.put("cityBlendEnabled", "Smooth terrain near city borders. Enabled by default and can be changed live");
         comments.put("cityBlendWidth", "Blend width in blocks around city borders");
         comments.put("cityBlendSoftness", "Blend softness (higher = softer falloff)");
-        comments.put("cityBlendClearTrees", "Always active: protect city boundaries from unsafe tree placement.");
         comments.put("cityBlendTreeSeamFix", "Always active: capture and replay trees that cross Lost Cities seams.");
         comments.put("cityBlendTreeSeamBuffer", "Buffer (blocks) from a chunk edge to block seam-crossing trees");
         comments.put("treeSeamRadiusMultiplier", "Multiplier for auto-detected tree spread at seams (raise for giant tree modpacks)");
@@ -374,9 +343,7 @@ public class ConfigManager {
             groups.put("General Settings", new String[]{
                 "enableAsyncDoubleBlockBatcher",
                 "enableAutomaticChunkScans",
-                "rejectStructuresInCityChunks",
                 "cityStructureRejectionBufferChunks",
-                "cityVerticalTerrainClearance",
                 "enableLostCitiesGenerationLock",
                 "enableLostCitiesPartSliceCompat",
                 "lostCitiesStreetGenerationMode",
@@ -405,7 +372,6 @@ public class ConfigManager {
                 "cityBlendEnabled",
                 "cityBlendWidth",
                 "cityBlendSoftness",
-                "cityBlendClearTrees",
                 "cityBlendTreeSeamFix",
                 "cityBlendTreeSeamBuffer",
                 "treeSeamRadiusMultiplier",
@@ -430,8 +396,6 @@ public class ConfigManager {
                     if (value instanceof String) {
                         valueStr = String.format("\"%s\"", ((String)value).replace("\"", "\\\""));
                     } else if (value instanceof java.util.Collection<?>) {
-                        // Keep list-valued settings valid JSON instead of relying on
-                        // Collection#toString(), which omits the required string quotes.
                         valueStr = GSON.toJson(value);
                     } else {
                         valueStr = String.valueOf(value);
@@ -492,15 +456,12 @@ public class ConfigManager {
     public static void initializeGlobals() {
         LCLogger.configure(false, false);
         CONFIG = loadOrCreateConfig();
-        // Publish the normalized cleanup ids after registries are ready.
+
         refreshFloatingVegetationDefaults();
         ENABLE_ASYNC_DOUBLE_BLOCK_BATCHER = CONFIG.enableAsyncDoubleBlockBatcher;
         ENABLE_AUTOMATIC_CHUNK_SCANS = CONFIG.enableAutomaticChunkScans;
-        REJECT_STRUCTURES_IN_CITY_CHUNKS = CONFIG.rejectStructuresInCityChunks;
         CITY_STRUCTURE_REJECTION_BUFFER_CHUNKS = Math.max(0, Math.min(4, CONFIG.cityStructureRejectionBufferChunks));
-        // Do not clear terrain above the city floor. Lost Cities owns the height-aware
-        // hill and highway pass. Keep this field only for migration.
-        CITY_VERTICAL_TERRAIN_CLEARANCE = false;
+
         ENABLE_LOSTCITIES_GENERATION_LOCK = CONFIG.enableLostCitiesGenerationLock;
         ENABLE_LOSTCITIES_PART_SLICE_COMPAT = CONFIG.enableLostCitiesPartSliceCompat;
         LOSTCITIES_STREET_GENERATION_MODE = LostCitiesStreetModePolicy.normalizeValue(CONFIG.lostCitiesStreetGenerationMode);
@@ -513,6 +474,10 @@ public class ConfigManager {
             LOSTCITIES_STREET_GENERATION_MODE);
         ENABLE_CACHE_STATS_LOGGING = CONFIG.enableCacheStatsLogging;
         ENABLE_FLOATING_VEGETATION_REMOVAL = CONFIG.enableFloatingVegetationRemoval;
+        if ("false".equalsIgnoreCase(System.getProperty("lc2h.postgen", "true"))) {
+            ENABLE_FLOATING_VEGETATION_REMOVAL = false;
+            ENABLE_ASYNC_DOUBLE_BLOCK_BATCHER = false;
+        }
         ENABLE_EXPLOSION_DEBRIS = CONFIG.enableExplosionDebris;
         HIDE_EXPERIMENTAL_WARNING = CONFIG.hideExperimentalWarning;
         UI_ACCENT_COLOR = CONFIG.uiAccentColor != null ? CONFIG.uiAccentColor : UI_ACCENT_COLOR;
@@ -541,10 +506,9 @@ public class ConfigManager {
         CITY_BLEND_ENABLED = CONFIG.cityBlendEnabled;
         CITY_BLEND_WIDTH = CONFIG.cityBlendWidth;
         CITY_BLEND_SOFTNESS = CONFIG.cityBlendSoftness;
-        // Refresh the live terrain field when Apply & Save is used.
+
         CityShiftField.ShiftSettings.withEnabled(CITY_BLEND_ENABLED);
         CityShiftField.withBlendShape(CITY_BLEND_WIDTH, CITY_BLEND_SOFTNESS);
-        CITY_BLEND_CLEAR_TREES = true;
         CITY_BLEND_TREE_SEAM_FIX = true;
         CITY_BLEND_TREE_SEAM_BUFFER = Math.max(1, CONFIG.cityBlendTreeSeamBuffer);
         TREE_SEAM_RADIUS_MULTIPLIER = (float) Math.max(0.5D, Math.min(3.0D, CONFIG.treeSeamRadiusMultiplier));

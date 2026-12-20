@@ -4,10 +4,8 @@ import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
 
 public final class ShiftedDensityFunction implements DensityFunction.SimpleFunction {
-
     @FunctionalInterface
     public interface ColumnShift {
-
         double shiftAt(int blockX, int blockZ);
     }
 

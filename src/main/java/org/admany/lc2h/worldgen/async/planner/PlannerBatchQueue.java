@@ -12,11 +12,9 @@ import org.admany.lc2h.concurrency.parallel.ParallelWorkQueue;
 import org.admany.lc2h.util.server.ServerRescheduler;
 import org.admany.lc2h.util.server.ServerTickLoad;
 import org.admany.lc2h.util.log.RateLimitedLogger;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
 import org.admany.lc2h.dev.diagnostics.ViewCullingStats;
 import org.admany.lc2h.dev.diagnostics.Lc2hTimingRegistry;
-import org.admany.quantified.core.common.util.TaskScheduler;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -32,7 +30,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
 public final class PlannerBatchQueue {
-
     private static final long DEFERRED_FLUSH_DELAY_MS = Math.max(15L, Long.getLong("lc2h.plannerBatch.flushDelayMs", 40L));
     private static final int MAX_PENDING_TASKS = Math.max(256, Integer.getInteger("lc2h.planner.max_pending", 2048));
     private static final ConcurrentHashMap<PlannerBatchKey, PendingBatch> BATCHES = new ConcurrentHashMap<>();
@@ -104,24 +101,6 @@ public final class PlannerBatchQueue {
         scheduleDeferredFlush();
     }
 
-    public static void flushKind(PlannerTaskKind kind) {
-        if (kind == null) {
-            return;
-        }
-        Iterator<Map.Entry<PlannerBatchKey, PendingBatch>> it = BATCHES.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<PlannerBatchKey, PendingBatch> entry = it.next();
-            PendingBatch batch = entry.getValue();
-            List<PlannerExecutable> drained = batch.drainKind(kind);
-            if (!drained.isEmpty()) {
-                dispatch(entry.getKey(), drained);
-            }
-            if (batch.isEmpty()) {
-                BATCHES.remove(entry.getKey(), batch);
-            }
-        }
-    }
-
     public static void flushAll() {
         Iterator<Map.Entry<PlannerBatchKey, PendingBatch>> it = BATCHES.entrySet().iterator();
         while (it.hasNext()) {
@@ -184,27 +163,10 @@ public final class PlannerBatchQueue {
             LC2H.LOGGER.debug(log.toString());
         }
 
-        CompletableFuture<?> gpuAssist = submitGpuAssistIfEligible(key, filtered);
-        if (gpuAssist != null) {
-            gpuAssist.whenComplete((ignored, throwable) -> {
-                if (throwable != null) {
-                    LC2H.LOGGER.debug("Planner GPU assist failed for {}: {}", key.label(), throwable.toString());
-                }
-                // The current region shader only warms numeric prefilter data.
-                // Always run the authoritative planner tasks afterwards.
-                dispatchCpuBatch(key, filtered);
-            });
-            return;
-        }
         dispatchCpuBatch(key, filtered);
     }
 
     private static void dispatchCpuBatch(PlannerBatchKey key, List<PlannerExecutable> filtered) {
-        try {
-            GPUMemoryManager.continuousCleanup();
-        } catch (Throwable t) {
-            LC2H.LOGGER.debug("Deferred cleanup skipped before planner batch: {}", t.toString());
-        }
         List<Runnable> runners = new ArrayList<>(filtered.size());
         for (PlannerExecutable exec : filtered) {
             runners.add(() -> runExecutable(exec.kind, exec));
@@ -215,64 +177,7 @@ public final class PlannerBatchQueue {
                 if (throwable != null) {
                     LC2H.LOGGER.error("Planner batch execution failed for {}: {}", key.label(), throwable.getMessage());
                 }
-                try {
-                    GPUMemoryManager.continuousCleanup();
-                } catch (Throwable t) {
-                    LC2H.LOGGER.debug("Deferred cleanup skipped after planner batch: {}", t.toString());
-                }
             });
-    }
-
-    private static CompletableFuture<?> submitGpuAssistIfEligible(PlannerBatchKey key, List<PlannerExecutable> filtered) {
-        ArrayList<ChunkCoord> coords = new ArrayList<>(filtered.size());
-        for (PlannerExecutable exec : filtered) {
-            if (exec.coord == null) {
-                continue;
-            }
-            if (exec.kind == PlannerTaskKind.TERRAIN_FEATURE
-                || exec.kind == PlannerTaskKind.TERRAIN_CORRECTION
-                || exec.kind == PlannerTaskKind.BUILDING_INFO) {
-                coords.add(exec.coord);
-            }
-        }
-        if (coords.isEmpty()) {
-            return null;
-        }
-        return AsyncChunkWarmup.submitGpuAssistBatch(key.provider, coords, "planner-gpu-assist-" + key.label());
-    }
-
-    private static List<PlannerExecutable> filterGpuSatisfied(List<PlannerExecutable> filtered) {
-        ArrayList<PlannerExecutable> remaining = new ArrayList<>(filtered.size());
-        for (PlannerExecutable exec : filtered) {
-            if (!consumeGpuSatisfied(exec)) {
-                remaining.add(exec);
-            }
-        }
-        return remaining;
-    }
-
-    private static boolean consumeGpuSatisfied(PlannerExecutable exec) {
-        if (exec == null || exec.coord == null) {
-            return false;
-        }
-        return switch (exec.kind) {
-            case BUILDING_INFO -> AsyncBuildingInfoPlanner.consumeGpuWarmup(exec.coord);
-            case TERRAIN_FEATURE -> consumeGpuMarker(exec.coord, AsyncTerrainFeaturePlanner.GPU_DATA_CACHE);
-            case TERRAIN_CORRECTION -> consumeGpuMarker(exec.coord, AsyncTerrainCorrectionPlanner.GPU_DATA_CACHE);
-            default -> false;
-        };
-    }
-
-    private static boolean consumeGpuMarker(ChunkCoord coord, ConcurrentHashMap<ChunkCoord, float[]> cache) {
-        if (coord == null || cache == null) {
-            return false;
-        }
-        if (GPUMemoryManager.getGPUData(coord, cache) == null) {
-            return false;
-        }
-        GPUMemoryManager.markAsHot(coord);
-        TaskScheduler.recordExternalGpuTask();
-        return true;
     }
 
     private static void runExecutable(PlannerTaskKind kind, PlannerExecutable exec) {
@@ -372,48 +277,6 @@ public final class PlannerBatchQueue {
                 return List.of();
             }
             return drainAllLocked();
-        }
-
-        List<PlannerExecutable> drainKind(PlannerTaskKind kind) {
-            if (!draining.compareAndSet(false, true)) {
-                return List.of();
-            }
-            List<PlannerExecutable> drained = new ArrayList<>();
-            List<PlannerExecutable> keep = new ArrayList<>();
-            PlannerExecutable next;
-            int removed = 0;
-            while ((next = tasks.poll()) != null) {
-                removed++;
-                if (next.kind == kind) {
-                    drained.add(next);
-                } else {
-                    keep.add(next);
-                }
-                if (next.kind != null && next.coord != null) {
-                    unique.remove(new PlannerTaskKey(next.kind, next.coord), next);
-                }
-            }
-            if (removed > 0) {
-                size.addAndGet(-removed);
-                adjustPending(-removed);
-            }
-            if (!drained.isEmpty()) {
-                adjustPendingByKind(kind, -drained.size());
-            }
-            for (PlannerExecutable exec : keep) {
-                tasks.add(exec);
-                size.incrementAndGet();
-            }
-            if (!keep.isEmpty()) {
-                adjustPending(keep.size());
-            }
-            for (PlannerExecutable exec : keep) {
-                if (exec.kind != null && exec.coord != null) {
-                    unique.putIfAbsent(new PlannerTaskKey(exec.kind, exec.coord), exec);
-                }
-            }
-            draining.set(false);
-            return drained;
         }
 
         boolean isEmpty() {

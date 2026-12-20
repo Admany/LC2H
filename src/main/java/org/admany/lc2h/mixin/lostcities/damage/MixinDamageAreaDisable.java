@@ -19,7 +19,6 @@ import java.util.List;
 
 @Mixin(value = DamageArea.class, remap = false)
 public abstract class MixinDamageAreaDisable {
-
     @Inject(method = "hasExplosions()Z", at = @At("HEAD"), cancellable = true)
     private void lc2h$disableExplosionsWhenOff(CallbackInfoReturnable<Boolean> cir) {
         observe();

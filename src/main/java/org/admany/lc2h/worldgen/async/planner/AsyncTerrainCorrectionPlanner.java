@@ -5,7 +5,6 @@ import mcjty.lostcities.worldgen.IDimensionInfo;
 import org.admany.lc2h.LC2H;
 import org.admany.lc2h.util.cache.CacheTtl;
 import org.admany.lc2h.worldgen.dag.LostCityDagScheduler;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
 import org.admany.quantified.core.common.util.TaskScheduler;
 
@@ -15,7 +14,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class AsyncTerrainCorrectionPlanner {
-
     private static final ConcurrentHashMap<ChunkCoord, Long> COMPUTATION_CACHE = new ConcurrentHashMap<>();
     private static final long COMPUTATION_CACHE_TTL_MS = Math.max(30_000L,
         Long.getLong("lc2h.terrainCorrection.cacheTtlMs", TimeUnit.MINUTES.toMillis(20)));
@@ -25,8 +23,6 @@ public final class AsyncTerrainCorrectionPlanner {
         Integer.getInteger("lc2h.terrainCorrection.cachePruneEvery", 128));
     private static final AtomicInteger COMPUTATION_CACHE_PRUNE_COUNTER = new AtomicInteger(0);
 
-    public static final ConcurrentHashMap<ChunkCoord, float[]> GPU_DATA_CACHE = new ConcurrentHashMap<>();
-
     private AsyncTerrainCorrectionPlanner() {
     }
 
@@ -34,11 +30,6 @@ public final class AsyncTerrainCorrectionPlanner {
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(coord, "coord");
 
-        if (GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE) != null) {
-            GPUMemoryManager.markAsHot(coord);
-            TaskScheduler.recordExternalGpuTask();
-            return;
-        }
         if (!AsyncChunkWarmup.shouldAcceptPreschedule()) {
             return;
         }
@@ -50,10 +41,6 @@ public final class AsyncTerrainCorrectionPlanner {
         maybePrune(now);
 
         boolean debugLogging = AsyncChunkWarmup.isWarmupDebugLoggingEnabled();
-
-        if (AsyncChunkWarmup.deferChunkPrescheduleToGpu(provider, coord, "terrain-correction")) {
-            return;
-        }
 
         if (debugLogging) {
             LC2H.LOGGER.debug("Starting preSchedule for {}", coord);
@@ -116,16 +103,11 @@ public final class AsyncTerrainCorrectionPlanner {
     private static void cacheAddonTerrainCorrection(ChunkCoord coord, int x, int z, int correction) {
     }
 
-    public static void flushPendingCorrectionBatches() {
-        PlannerBatchQueue.flushKind(PlannerTaskKind.TERRAIN_CORRECTION);
-    }
-
     public static void shutdown() {
         try {
             LC2H.LOGGER.info("AsyncTerrainCorrectionPlanner: Shutting down");
 
             COMPUTATION_CACHE.clear();
-            GPU_DATA_CACHE.clear();
 
             LC2H.LOGGER.info("AsyncTerrainCorrectionPlanner: Shutdown complete");
         } catch (Exception e) {
@@ -151,13 +133,7 @@ public final class AsyncTerrainCorrectionPlanner {
 
     private static void runTerrainCorrectionComputation(ChunkCoord coord, IDimensionInfo provider, boolean debugLogging, long startTime) {
         try {
-            float[] gpuData = GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE);
-            if (gpuData != null) {
-                GPUMemoryManager.markAsHot(coord);
-                TaskScheduler.recordExternalGpuTask();
-            } else {
-                computeTerrainCorrections(coord, provider);
-            }
+            computeTerrainCorrections(coord, provider);
 
             if (debugLogging) {
                 long endTime = System.nanoTime();

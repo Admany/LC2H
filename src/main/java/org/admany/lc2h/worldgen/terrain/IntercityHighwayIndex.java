@@ -13,7 +13,6 @@ import mcjty.lostcities.worldgen.lost.CitySphere;
 import org.admany.lc2h.concurrency.async.AsyncManager;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,14 +22,6 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import org.admany.lc2h.worldgen.lostcities.PlannerHotPath;
 
-/**
- * Read-through index for Lost Cities intercity routes.
- *
- * Lost Cities' planner still creates hubs, selects connections and assigns
- * route levels. This class only snapshots the public
- * immutable route records and answers later point queries without re-entering
- * the planner's serialized query path or starting a stream for every point.
- */
 public final class IntercityHighwayIndex {
     private static final int MAX_WINDOWS = Math.max(128,
         Integer.getInteger("lc2h.terrain.highway.indexMaxWindows", 2048));
@@ -52,19 +43,11 @@ public final class IntercityHighwayIndex {
     private final Map<WindowKey, WindowIndex> windows = new ConcurrentHashMap<>();
     private final Map<WindowKey, CompletableFuture<WindowIndex>> windowFlights = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<CacheToken<WindowKey, WindowIndex>> windowOrder = new ConcurrentLinkedQueue<>();
-    /**
-     * A window overlaps several neighbouring windows.  Keep the planner call
-     * itself read-through cached so the serialized Lost Cities planner is
-     * consulted once per owning hub, not once per window that happens to touch
-     * that hub.
-     */
+
     private final Map<HubKey, List<HighwayRoute>> ownedRoutes = new ConcurrentHashMap<>();
     private final Map<HubKey, CompletableFuture<List<HighwayRoute>>> ownedRouteFlights = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<CacheToken<HubKey, List<HighwayRoute>>> ownedRouteOrder = new ConcurrentLinkedQueue<>();
-    /**
-     * A route can be referenced by many overlapping planning windows.  Keep
-     * its compact segments once and let windows share those immutable records.
-     */
+
     private final Map<HighwayConnectionKey, List<Segment>> routeSegments = new ConcurrentHashMap<>();
     private final Map<HighwayConnectionKey, CompletableFuture<List<Segment>>> routeSegmentFlights = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<CacheToken<HighwayConnectionKey, List<Segment>>> routeSegmentOrder = new ConcurrentLinkedQueue<>();
@@ -103,9 +86,7 @@ public final class IntercityHighwayIndex {
             || provider.getHighwayGenerationMode() != HighwayGenerationMode.INTERCITY_NETWORK_V1) {
             return -1;
         }
-        // IntercityHighwayPlanner applies this guard before its serialized
-        // lookup. Keep the same profile semantics without entering that
-        // lookup path for every terrain query.
+
         if ((profile.isSpace() || profile.isSpheres())
             && provider.getWorld() != null
             && CitySphere.intersectsWithCitySphere(coord, provider)) {
@@ -169,11 +150,6 @@ public final class IntercityHighwayIndex {
             + ", intercityWarmupFailures=" + warmupFailures;
     }
 
-    /**
-     * Density evaluation must never start Lost Cities' serialized intercity
-     * planner on the caller. Reuse a window that is already warm and report a
-     * miss otherwise. A miss queues one bounded background warmup.
-     */
     public static int peekLevel(IDimensionInfo provider,
                                 LostCityProfile profile,
                                 ChunkCoord coord,
@@ -205,19 +181,12 @@ public final class IntercityHighwayIndex {
         int planningX = Math.floorDiv(chunkX, planningCellSize);
         int planningZ = Math.floorDiv(chunkZ, planningCellSize);
         WindowKey key = new WindowKey(planningX, planningZ);
-        /* Never run the serialized Lost Cities planner inside
-         * ConcurrentHashMap.computeIfAbsent.  The mapping callback holds a
-         * bin reservation while it recursively fills the route indexes,
-         * which made unrelated shift builders park behind ReservationNodes.
-         * Build outside the map and publish the immutable result once ready. */
+
         WindowIndex index = windows.get(key);
         if (index == null) {
             coldQueries.incrementAndGet();
             requestWarm(key);
-            // Highway classification is advisory for the planner.  Never
-            // park a worldgen worker behind Lost Cities' serialized planner.
-            // The next query will see the immutable window once the warmup
-            // publishes it.
+
             return -1;
         }
         trimWindows();
@@ -229,11 +198,6 @@ public final class IntercityHighwayIndex {
     }
 
     private void requestWarm(WindowKey key) {
-        /* Spawn preparation already has an authoritative Lost Cities planner
-         * calculating these routes on the HariChunk owner. Starting another
-         * complete route and density pass here steals a core and duplicates
-         * that work while the server is waiting for spawn. Advisory index
-         * warmups begin only after ServerStartedEvent. */
         if (!asynchronousWarmupsAllowed) {
             return;
         }
@@ -328,19 +292,11 @@ public final class IntercityHighwayIndex {
                 }
             }
         }
-        Comparator<Segment> order = Comparator.comparingInt(Segment::minAlong)
-            .thenComparingInt(Segment::maxAlong)
-            .thenComparingInt(Segment::level);
-        byZ.values().forEach(list -> list.sort(order));
-        byX.values().forEach(list -> list.sort(order));
-        return new WindowIndex(copy(byZ), copy(byX));
+        return new WindowIndex(indexLevels(byZ), indexLevels(byX));
     }
 
     private List<HighwayRoute> ownedRoutes(HubKey source,
                                            mcjty.lostcities.worldgen.highway.IntercityHighwayPlanner planner) {
-        /* The planner call is deliberately outside the CHM mapping callback.
-         * It can recurse into Lost Cities terrain evaluation and can take a
-         * long time on a cold hub. */
         List<HighwayRoute> result = ownedRoutes.get(source);
         if (result == null) {
             CompletableFuture<List<HighwayRoute>> created = new CompletableFuture<>();
@@ -451,9 +407,15 @@ public final class IntercityHighwayIndex {
         }
     }
 
-    private static Map<Integer, List<Segment>> copy(Map<Integer, List<Segment>> source) {
-        Map<Integer, List<Segment>> result = new HashMap<>(source.size());
-        source.forEach((coordinate, segments) -> result.put(coordinate, List.copyOf(segments)));
+    private static Map<Integer, HighwayLevelIndex> indexLevels(Map<Integer, List<Segment>> source) {
+        Map<Integer, HighwayLevelIndex> result = new HashMap<>(source.size());
+        source.forEach((coordinate, segments) -> {
+            List<HighwayLevelIndex.Interval> intervals = new ArrayList<>(segments.size());
+            for (Segment segment : segments) {
+                intervals.add(new HighwayLevelIndex.Interval(segment.minAlong(), segment.maxAlong(), segment.level()));
+            }
+            result.put(coordinate, new HighwayLevelIndex(intervals));
+        });
         return Map.copyOf(result);
     }
 
@@ -472,27 +434,19 @@ public final class IntercityHighwayIndex {
         int maxAlong() {
             return startX != endX ? Math.max(startX, endX) : Math.max(startZ, endZ);
         }
-
-        boolean containsX(int x) {
-            return x >= Math.min(startX, endX) && x <= Math.max(startX, endX);
-        }
-
-        boolean containsZ(int z) {
-            return z >= Math.min(startZ, endZ) && z <= Math.max(startZ, endZ);
-        }
     }
 
-    private record WindowIndex(Map<Integer, List<Segment>> byZ,
-                               Map<Integer, List<Segment>> byX) {
+    private record WindowIndex(Map<Integer, HighwayLevelIndex> byZ,
+                               Map<Integer, HighwayLevelIndex> byX) {
         int levelAt(int chunkX, int chunkZ, HighwayAxis axis) {
-            int xLevel = level(byZ.get(chunkZ), chunkX, true);
-            int zLevel = level(byX.get(chunkX), chunkZ, false);
             if (axis == HighwayAxis.X) {
-                return xLevel;
+                return level(byZ.get(chunkZ), chunkX);
             }
             if (axis == HighwayAxis.Z) {
-                return zLevel;
+                return level(byX.get(chunkX), chunkZ);
             }
+            int xLevel = level(byZ.get(chunkZ), chunkX);
+            int zLevel = level(byX.get(chunkX), chunkZ);
             if (xLevel < 0) {
                 return zLevel;
             }
@@ -502,20 +456,8 @@ public final class IntercityHighwayIndex {
             return Math.max(xLevel, zLevel);
         }
 
-        private static int level(List<Segment> segments, int coordinate, boolean xAxis) {
-            if (segments == null) {
-                return -1;
-            }
-            int result = -1;
-            for (Segment segment : segments) {
-                if (segment.minAlong() > coordinate) {
-                    break;
-                }
-                if ((xAxis ? segment.containsX(coordinate) : segment.containsZ(coordinate))) {
-                    result = result < 0 ? segment.level() : Math.min(result, segment.level());
-                }
-            }
-            return result;
+        private static int level(HighwayLevelIndex index, int coordinate) {
+            return index == null ? -1 : index.levelAt(coordinate);
         }
     }
 }

@@ -19,7 +19,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(GeodeFeature.class)
 public abstract class MixinGeodeFeatureCityShift {
-
     @Unique
     private static final ThreadLocal<Boolean> LC2H_SHIFTED_GEODE = new ThreadLocal<>();
 

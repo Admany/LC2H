@@ -7,7 +7,6 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.WorldGenLevel;
 
 public final class DimensionInfoAccessor {
-
     private DimensionInfoAccessor() {}
 
     public static IDimensionInfo getForLevel(LevelAccessor level) {

@@ -16,10 +16,4 @@ public record LostCityStageResult(
         return new LostCityStageResult(stage, coord, true, payload, signature);
     }
 
-    public <T> T payloadAs(Class<T> type) {
-        if (type == null || payload == null || !type.isInstance(payload)) {
-            return null;
-        }
-        return type.cast(payload);
-    }
 }

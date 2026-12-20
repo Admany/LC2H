@@ -1,12 +1,12 @@
 # BlackRift Studios Software License Agreement (BRSSLA)
 
-**Version 2.0.0**
+**Version 2.2.0**
 
 Copyright © 2026 BlackRift Studios. All rights reserved.
 
 **Founder and Legal Head:** Admany
 **Legal Contact:** legal@blackriftstudios.com
-**Effective Date:** Upon publication
+**Effective Date:** 30 October 2026
 
 ## QUICK SUMMARY
 
@@ -28,15 +28,27 @@ BlackRift Studios may contact a distribution owner where there are reasonable gr
 
 Paid modpacks and commercial ecosystems tied to a modpack or required server may require prior written permission under this Agreement.
 
+### Platforms and Third-Party Rights
+
+CurseForge, Modrinth, and similar platforms have their own terms of service. This Agreement does not override rights BlackRift Studios has lawfully granted to a platform for hosting or distributing the software.
+
+A platform being allowed to host or distribute the software does not give the same rights to unrelated launchers, mirrors, or reuploaders.
+
+Minecraft, Mojang, Microsoft, Forge, NeoForge, Fabric, and other third-party software, libraries, and dependencies remain owned by their own rightsholders. This Agreement only covers material BlackRift Studios actually owns or is licensed to control.
+
 ### Developers and Dependencies
 
 Where BlackRift Studios software is intentionally provided as a dependency, framework, engine, library, processing layer, performance layer, rendering layer, or similar component with a Public API, software that depends on it may be licensed and commercially used independently.
 
 Your code remains yours. BlackRift Studios retains ownership of its own dependency and protected material.
 
+### Contributors
+
+Contributors keep the copyright to their own original contributions. By having a contribution accepted, a contributor gives BlackRift Studios a lasting licence to maintain, use, and distribute it as part of the project, and authorises BlackRift Studios to report stolen copies of that contribution.
+
 ### Research and Competition
 
-Benchmarking, criticism, independent research, compatibility work, and fair competition are permitted.
+Benchmarking, criticism, independent research, compatibility work, and fair competition are permitted. Independently built software remains permitted. Software built from BlackRift Studios protected material does not become independent because an AI System or automated tool produced it.
 
 BlackRift Studios encourages fair competition because it gives users alternatives and gives BlackRift Studios a reason to continue improving.
 
@@ -49,6 +61,22 @@ Source-available BlackRift Studios software may be studied, reviewed, researched
 ### AI Training
 
 BlackRift Studios does not grant permission for its protected code, documentation, assets, preparatory design material, or other protected material to be used for AI training, model development, dataset creation, or commercial product-development research except where BlackRift Studios gives written permission or applicable law provides a right that cannot be excluded.
+
+### AI Translation and Reimplementation
+
+No permission is given to use an AI System or automated tool to translate, port, rewrite, or recreate protected BlackRift Studios material in another language, engine, or runtime, or to release the result under another name. This is outside the licence, and BlackRift Studios may respond with DMCA and equivalent takedown notices and legal action where a lawful basis exists.
+
+Ordinary AI-assisted development of your own independent work is not prohibited.
+
+### Unsupported Runtimes
+
+BlackRift Studios does not support reimplementations of Minecraft or bridges that run the Software on them. The Software may detect an Unsupported Runtime and refuse to load, without touching anything else on your system. Compatibility layers that run on genuine Minecraft Java Edition, such as Sinytra Connector, remain supported.
+
+An End User who merely tries to launch the Software on an Unsupported Runtime is not the target of enforcement.
+
+### Anti-Piracy and Remote Checks
+
+BlackRift Studios does not use invasive or persistent device-level monitoring. Where a mod checks whether a build is blacklisted or non-compliant, that check sends only the minimum information needed, does not track gameplay or hardware, and the result is used once and then discarded.
 
 ### LTS and EOL
 
@@ -74,9 +102,9 @@ This Agreement applies only to material for which BlackRift Studios has identifi
 
 For this Agreement:
 
-**Agreement** means BRSSLA Version 2.0.0 together with an applicable BRSSLA lifecycle subversion or written project-specific terms.
+**Agreement** means BRSSLA Version 2.2.0 together with an applicable BRSSLA lifecycle subversion or written project-specific terms.
 
-**BlackRift Studios** or **BRS** means BlackRift Studios and any legal entity that lawfully succeeds to the relevant rights.
+**BlackRift Studios** means BlackRift Studios and any legal entity that lawfully succeeds to the relevant rights.
 
 **Software** means the BlackRift Studios software and protected material covered by this Agreement.
 
@@ -85,6 +113,8 @@ For this Agreement:
 **Distribution** means a modpack, bundle, platform package, launcher package, hosted collection, server distribution, or other arrangement through which the Software is made available to third parties.
 
 **Distributor** means the person or organisation responsible for a Distribution.
+
+**Platform** means a third-party distribution or hosting service, such as CurseForge or Modrinth, through which the Software may be distributed.
 
 **Commercial Use** means use primarily connected to direct or indirect financial gain as further defined in Section 7.
 
@@ -103,6 +133,18 @@ For this Agreement:
 **Material Breach** means a breach serious enough to materially affect BlackRift Studios' rights, infrastructure, users, or ability to enforce this Agreement.
 
 **Evasion** means a deliberate attempt to bypass an active restriction, suspension, termination, or other enforcement action under this Agreement.
+
+**AI System** means a machine-learning model, generative model, large language model, code-generation or code-completion system, autonomous or semi-autonomous agent, or similar automated system, together with the software and services used to operate it.
+
+**Automated Translation** means using an AI System, transpiler, source-to-source compiler, decompilation pipeline, or other automated tool to convert, port, rewrite, re-express, or otherwise translate protected BlackRift Studios material into another programming language, engine, runtime, framework, or format.
+
+**Derivative Reimplementation** means software, code, assets, or other material that reproduces, translates, adapts, or substantially imitates the protected expression of BlackRift Studios material, or that was produced by supplying protected BlackRift Studios material to a person, tool, or AI System as an input, prompt, context, or reference for recreating it. Material is not a Derivative Reimplementation merely because it performs a similar function, implements the same unprotected idea, or was written independently.
+
+**Minecraft Reimplementation** means software that recreates or replaces the Minecraft game client, server, or engine, in any programming language, instead of running on the official Minecraft: Java Edition software.
+
+**Unsupported Runtime** means a Minecraft Reimplementation, or a port, bridge, emulator, translation layer, or compatibility layer that causes the Software or a translated form of it to run on a Minecraft Reimplementation.
+
+**Recognised Compatibility Layer** means a compatibility layer that runs the unmodified Software on the official Minecraft: Java Edition software without translating it for, or running it on, a Minecraft Reimplementation. Sinytra Connector is an example. Recognition under this Agreement is not an endorsement or partnership.
 
 **LTS** means Long-Term Support.
 
@@ -140,9 +182,11 @@ No single factor is automatically decisive.
 
 ## 4. Acceptance
 
+The permissions granted by this Agreement are conditional on complying with this Agreement while exercising them.
+
 By downloading, installing, distributing, integrating, modifying, or using the Software, you accept this Agreement where acceptance is legally required for the relevant activity.
 
-If you do not accept this Agreement, you must not exercise rights that depend upon permission granted by it.
+If you do not accept this Agreement, or you do not comply with it, you must not exercise rights that depend upon the permission it grants.
 
 ## 5. Permitted End User Use
 
@@ -157,6 +201,8 @@ End Users may:
 7. Exercise rights that applicable law grants independently of this Agreement.
 
 BlackRift Studios does not charge individual players merely for ordinary use of the Software.
+
+The permissions in this Section apply to use of the Software on the official Minecraft: Java Edition software, including through a Recognised Compatibility Layer. They do not extend to an Unsupported Runtime, which is governed by Section 24D.
 
 ## 6. Offline and Normal Gameplay Protection
 
@@ -253,6 +299,16 @@ BlackRift Studios may report suspected violations to the relevant platform, serv
 
 Copyright takedown procedures will be used only where BlackRift Studios has a lawful copyright or related rights basis for doing so.
 
+## 11A. Platform Coexistence
+
+Where a Platform such as CurseForge, Modrinth, or a similar distribution or hosting service lawfully hosts or distributes the Software under rights granted to that Platform by BlackRift Studios, or under that Platform's own terms of service, this Agreement does not override or withdraw rights lawfully granted to that Platform for that purpose.
+
+Rights lawfully granted to a specific Platform for hosting or distribution do not extend to any other person, launcher, mirror, reuploader, or service. A Platform being permitted to host or distribute the Software does not by itself authorise unrelated mirroring, reuploading, or redistribution by anyone else.
+
+Where a Platform distributes files through its own API, content delivery network, or automated distribution system under rights BlackRift Studios has granted to that Platform, that distribution is authorised. This does not by itself authorise a separate, unrelated party to mirror, rehost, or redistribute those files outside the arrangement BlackRift Studios authorised.
+
+A later change to a Platform's own terms of service does not amend, replace, or automatically override this Agreement. Where a Platform's changed terms conflict with rights BlackRift Studios holds in the Software, BlackRift Studios may object to the change, attempt to negotiate a resolution with the Platform, seek grandfathering of existing rights where the Platform makes that available, decline to publish future releases through that Platform, withdraw the Software from that Platform, or pursue another lawful or contractual remedy. Terms that previously applied on a Platform do not automatically continue applying to BlackRift Studios indefinitely merely because they applied at an earlier date.
+
 ---
 
 # PART IV. DEPENDENCIES, PUBLIC APIS, AND THIRD-PARTY DEVELOPMENT
@@ -270,6 +326,8 @@ This permission applies where the BlackRift Studios Dependency remains separatel
 Where the Dependency is not packaged inside the dependent project's own binary or archive, the dependent project may be distributed commercially without requiring permission merely because it depends on BlackRift Studios Software.
 
 Where bundling is technically necessary, the relevant BlackRift Studios project terms or Official Source rules control whether bundling is permitted.
+
+This Section grants rights in independently written code only. It does not permit Automated Translation of a Dependency, and it does not license a Derivative Reimplementation of a Dependency.
 
 ## 13. Independent Ownership
 
@@ -289,6 +347,8 @@ Such projects may truthfully state that they are compatible with, built for, int
 
 They may not falsely claim to be official, endorsed, partnered, published, maintained, or owned by BlackRift Studios.
 
+This Section does not authorise Automated Translation, a Derivative Reimplementation, or a project that causes the Software to run on an Unsupported Runtime. Those matters are governed by Sections 24B and 24D. Recognised Compatibility Layers remain permitted under this Section.
+
 ## 15. Branding and Attribution
 
 Factual compatibility references are permitted.
@@ -303,11 +363,21 @@ Required copyright notices, authorship notices, and licence notices attached to 
 
 ## 16. Ownership
 
+This Agreement applies only to material actually owned by BlackRift Studios or licensable by BlackRift Studios under rights granted to it by the relevant rightsholder.
+
 The Software and other protected BlackRift Studios material remain the intellectual property of BlackRift Studios or the relevant identified rightsholder.
 
 No ownership right is transferred merely because source code can be viewed, downloaded, studied, contributed to, or used as a Dependency.
 
 No patent, trademark, copyright, or other intellectual property right is granted except to the extent expressly stated in this Agreement or required by law.
+
+## 16A. Third-Party Material
+
+The Software may depend on, be built for, or interoperate with third-party software, platforms, or services that BlackRift Studios does not own, including Minecraft, Mojang, and Microsoft, mod loaders such as Forge, NeoForge, and Fabric, other third-party projects such as Lost Cities, and third-party libraries, APIs, assets, and other dependencies.
+
+This Agreement does not apply to that third-party material. It remains subject to the licence, terms, and rights of its own owner or rightsholder.
+
+Nothing in this Agreement grants, waives, or affects rights in third-party material, and nothing in this Agreement should be read as BlackRift Studios claiming ownership of material it does not own.
 
 ## 17. Source-Available Software
 
@@ -332,6 +402,9 @@ Unless BlackRift Studios gives written permission or applicable law independentl
 3. A rebranded copy of the Software.
 4. A competing Distribution built by copying protected BlackRift Studios implementation.
 5. A modified binary represented as an official BlackRift Studios release.
+6. An Automated Translation or Derivative Reimplementation of the Software.
+
+Permission to view, study, or research Source-Available Software is permission for a person to read and learn from it. It is not permission to supply it to an AI System for reproduction, translation, or reimplementation.
 
 An independently implemented competing project is not prohibited merely because it performs similar functions or makes the Software unnecessary.
 
@@ -345,6 +418,8 @@ Without written permission, a third party may not take a substantial or qualitat
 
 Copying core protected implementation, original code structure, copyrightable technical material, or other substantial protected expression may be restricted even where the copied material represents a small percentage of a larger codebase.
 
+Protected expression does not lose protection because it was translated into another programming language, renamed, reformatted, reordered, paraphrased, or reproduced through an AI System or other automated tool.
+
 General ideas, principles, independently developed methods, and other material that applicable law does not protect as copyright remain subject to applicable law.
 
 ## 19. Contributions
@@ -352,6 +427,8 @@ General ideas, principles, independently developed methods, and other material t
 A contributor retains ownership of original material they contribute unless a separate written agreement states otherwise.
 
 By intentionally submitting a contribution for inclusion in a BlackRift Studios project and having that contribution accepted, the contributor grants BlackRift Studios a perpetual, worldwide, non-exclusive, royalty-free right to use, reproduce, modify, adapt, combine, maintain, distribute, publish, sublicense as part of the project, and otherwise exploit the accepted contribution as necessary to develop and distribute the relevant project.
+
+By submitting an accepted contribution, the contributor also authorises BlackRift Studios to identify and report unauthorised or stolen copies of that contribution to the relevant platform or hosting provider, including through platform reports or takedown requests, where the contribution forms part of BlackRift Studios Software.
 
 This grant survives later removal of the contribution from future versions and survives termination of the contributor's participation.
 
@@ -362,6 +439,10 @@ A contributor must have the legal right to submit the material they contribute.
 Except where this Agreement or applicable law permits it, unauthorised decompilation, disassembly, reverse engineering, or circumvention of technical protection measures is prohibited.
 
 Nothing in this section limits observation, study, testing, interoperability work, security research, or another activity that applicable law does not permit BlackRift Studios to prohibit.
+
+Where decompilation is permitted by law to achieve interoperability, including under Article 6 of Directive 2009/24/EC, it is limited to the parts of the Software necessary for that purpose. Information obtained may not be used for any other purpose, may not be given to others except where necessary for interoperability of an independently created program, and may not be used to develop, produce, or market a program substantially similar in its expression to the Software, or for any other act that infringes copyright.
+
+Supplying decompiled or otherwise extracted BlackRift Studios material to an AI System in order to recreate the Software is not interoperability work under this Agreement.
 
 Security and transparency research must not be used as a pretext to distribute tools whose primary purpose is malicious or commercial circumvention of lawful licence enforcement.
 
@@ -407,7 +488,11 @@ A third party may:
 6. Build independently developed solutions addressing those weaknesses.
 7. Attempt to outperform or become more successful than BlackRift Studios.
 
-Competition becomes a matter under this Agreement where it involves conduct such as copying protected BlackRift Studios code, unlawfully using protected or confidential material, unauthorised redistribution, false attribution, impersonation, fabricated comparisons, or another violation of this Agreement.
+Creating an independently developed project that is similar to, compatible with, or better than BlackRift Studios Software is permitted, provided that protected BlackRift Studios implementation, code, or assets are not copied.
+
+A project is not independently developed where it was produced from protected BlackRift Studios material through Automated Translation or as a Derivative Reimplementation, whatever tool was used and whatever name it is released under.
+
+Competition becomes a matter under this Agreement where it involves conduct such as copying protected BlackRift Studios code, Automated Translation, a Derivative Reimplementation, unlawfully using protected or confidential material, unauthorised redistribution, false attribution, impersonation, fabricated comparisons, or another violation of this Agreement.
 
 BlackRift Studios does not use BRSSLA as a general non-compete restriction.
 
@@ -415,11 +500,11 @@ BlackRift Studios does not use BRSSLA as a general non-compete restriction.
 
 Ordinary technical, academic, educational, compatibility, preservation, security, and performance research is permitted subject to this Agreement and applicable law.
 
-Permission to conduct research does not by itself grant permission to redistribute protected BlackRift Studios code, relicense the Software, or use protected BlackRift Studios material for prohibited AI training or commercial product-development research.
+Permission to conduct research does not by itself grant permission to redistribute protected BlackRift Studios code, relicense the Software, or use protected BlackRift Studios material for prohibited AI training, Automated Translation, a Derivative Reimplementation, or commercial product-development research.
 
 ---
 
-# PART VII. AI TRAINING AND DEVELOPMENT PRACTICES
+# PART VII. AI TRAINING, REIMPLEMENTATION, AND DEVELOPMENT PRACTICES
 
 ## 24. Reservation of Rights for AI Training and Commercial Product Research
 
@@ -432,7 +517,8 @@ Without prior written permission from BlackRift Studios, protected BlackRift Stu
 3. Training code-generation, code-completion, software-development, rendering, optimisation, reasoning, or similar models.
 4. Training a commercial model intended to reproduce or imitate protected BlackRift Studios implementation.
 5. Commercial research whose purpose is to use protected BlackRift Studios material to derive, reproduce, imitate, or accelerate development of a subsequent competing or commercial product.
-6. Supplying protected BlackRift Studios material to another person or organisation for any of the purposes above.
+6. Supplying protected BlackRift Studios material to another person, organisation, or AI System for any of the purposes above.
+7. Training, fine-tuning, or instructing an AI System to reproduce, translate, or reimplement the Software.
 
 This reservation applies, where legally protectable, to source code, object code, documentation, assets, diagrams, specifications, preparatory design material, copyrightable architecture documentation, datasets owned by BlackRift Studios, and other protected material.
 
@@ -442,11 +528,62 @@ Source availability does not grant AI training rights.
 
 EOL status does not grant AI training rights.
 
-BlackRift Studios reserves applicable text and data mining rights to the maximum extent permitted by law, including rights that may be reserved under Article 4(3) of Directive (EU) 2019/790 and equivalent or successor provisions.
+BlackRift Studios expressly reserves applicable text and data mining rights to the maximum extent permitted by law, including rights that may be reserved under Article 4(3) of Directive (EU) 2019/790 and equivalent or successor provisions. This Agreement is itself an express reservation of those rights for all protected material to which it applies.
 
 Where appropriate for publicly available online material, BlackRift Studios may also express this reservation through machine-readable means, metadata, website terms, or other recognised technical methods.
 
 Nothing in this section restricts scientific research or another right where applicable law does not permit that right to be excluded.
+
+## 24A. Ordinary AI-Assisted Development
+
+BlackRift Studios does not object to AI-assisted development as such.
+
+This Part does not prohibit a person from using an AI-assisted development tool to write, debug, or review their own independently written code, including code that integrates with a Public API, provided that:
+
+1. The tool is not used to reproduce, translate, or recreate protected BlackRift Studios material.
+2. Protected BlackRift Studios material is supplied only to the limited extent reasonably necessary for that purpose.
+3. The person takes reasonable steps to prevent protected BlackRift Studios material from being retained for, or used in, AI training.
+
+This Section does not widen the permissions in Section 24 and does not permit the conduct described in Section 24B.
+
+## 24B. Automated Translation and Derivative Reimplementation
+
+The licence granted by this Agreement does not extend to translation, adaptation, arrangement, or any other alteration of the Software for the purpose of recreating it, and BlackRift Studios reserves its exclusive rights in those acts, including under Article 4 of Directive 2009/24/EC and equivalent provisions of applicable law.
+
+Without prior written permission from BlackRift Studios, a person may not:
+
+1. Perform Automated Translation of protected BlackRift Studios material.
+2. Create, distribute, publish, host, or commercially exploit a Derivative Reimplementation.
+3. Supply protected BlackRift Studios material to an AI System in order to produce a Derivative Reimplementation or to port the Software to another programming language, engine, or runtime.
+4. Automate or instruct an agent to perform any of the above, or engage another person to do so.
+5. Present a Derivative Reimplementation as original work, or distribute it without accurate attribution of the BlackRift Studios material it contains or was derived from.
+6. Purport to license, relicense, or dedicate to the public any BlackRift Studios material contained in a Derivative Reimplementation.
+
+These acts fall outside the scope of the licence granted by this Agreement. No permission for them arises from public availability, source availability, a Platform's terms, EOL status, the use of a different name, or the absence of enforcement against another project.
+
+The use of an AI System does not by itself make a result original, independent, or lawful. Whether a result infringes rights in protected material depends on applicable law, including what was used to make it and what it reproduces.
+
+Nobody acquires rights in BlackRift Studios material through a Derivative Reimplementation, and a person who receives one receives no licence to the BlackRift Studios material it contains.
+
+This Section applies to the extent permitted by applicable law. It does not restrict ideas, principles, methods, or functionality that the law does not protect, or the independent development permitted by Section 22.
+
+## 24C. Verification of Independent Development
+
+Where BlackRift Studios has reasonable grounds to believe that a project is an Automated Translation or Derivative Reimplementation, it may ask the person responsible to explain how the relevant material was created, including whether protected BlackRift Studios material was supplied to an AI System.
+
+A claim of independent development is not accepted merely because it is asserted. A failure to respond may be considered together with the available evidence, and does not automatically prove a violation.
+
+## 24D. Unsupported Runtimes and Compatibility
+
+BlackRift Studios does not officially support the Software on an Unsupported Runtime and has no obligation to provide compatibility, fixes, documentation, or assistance for one.
+
+Without prior written permission from BlackRift Studios, a person may not port, translate, bundle, or distribute the Software for use on an Unsupported Runtime, or create or distribute a bridge whose function is to run the Software on an Unsupported Runtime where doing so reproduces, translates, or adapts protected BlackRift Studios material. This applies whether or not the person acts commercially or in good faith.
+
+This Section does not prevent any person from independently developing a Minecraft Reimplementation, and it does not restrict interoperability rights that applicable law does not permit BlackRift Studios to exclude.
+
+Recognised Compatibility Layers remain permitted and supported on the terms of the relevant project. BlackRift Studios may confirm in writing that another compatibility layer is recognised.
+
+An End User who merely attempts to run the Software on an Unsupported Runtime is not, by that fact alone, in breach of this Agreement. The Software may refuse to load in that environment as described in Section 35B.
 
 ## 25. BlackRift Studios Use of AI-Assisted Development Tools
 
@@ -466,7 +603,7 @@ BlackRift Studios does not treat unreviewed autonomous code generation as an acc
 
 BlackRift Studios does not use AI-generated creative assets as a substitute for human-created final production assets under its ordinary development practice.
 
-The use of AI-assisted development tools by BlackRift Studios does not grant any third party permission to use BlackRift Studios protected material for AI training or another activity prohibited by Section 24.
+The use of AI-assisted development tools by BlackRift Studios does not grant any third party permission to use BlackRift Studios protected material for AI training or another activity prohibited by Sections 24, 24B, or 24D.
 
 ---
 
@@ -540,8 +677,9 @@ Immediate action may be taken where reasonably necessary for:
 6. Security threats.
 7. Repeated material violations.
 8. Conduct creating a credible risk of substantial harm.
+9. Automated Translation, or distribution of a Derivative Reimplementation.
 
-Enforcement may include termination of rights granted under this Agreement, restriction of commercial permission, suspension of related BlackRift Studios services, requests for removal through applicable distribution or hosting platforms, copyright enforcement where legally justified, and other remedies available under applicable law.
+Enforcement may include termination of rights granted under this Agreement, restriction of commercial permission, technical restrictions of the kind described in Sections 35A and 35B, suspension of related BlackRift Studios services, requests for removal through applicable distribution or hosting platforms, copyright or related-rights enforcement where a lawful basis exists, and other remedies available under applicable law.
 
 ## 30. Related Service Restrictions
 
@@ -556,6 +694,8 @@ A service restriction remains subject to the terms governing that service.
 Confirmed project-level restrictions may be published at:
 
 **https://www.blackriftstudios.com/blacklisted**
+
+A blacklist entry identifies a specific non-compliant distribution, build, or project. It does not mean BlackRift Studios monitors, tracks, investigates, or profiles individual End Users, and a Public Blacklist entry does not name ordinary players.
 
 The purpose of the public blacklist is enforcement transparency and the prevention of false or misleading accounts of BlackRift Studios enforcement.
 
@@ -623,6 +763,8 @@ Evasion may include:
 4. Creating alternate accounts or organisations to continue the restricted activity.
 5. Using another person as an intermediary.
 6. Creating a substantially equivalent Distribution intended to continue activity already restricted under BRSSLA.
+7. Re-generating, re-translating, or re-prompting a restricted Derivative Reimplementation to produce a substantially equivalent result.
+8. Removing, patching, spoofing, or otherwise defeating a check described in Section 35B, unless applicable law permits that act and does not allow it to be excluded.
 
 Creating a genuinely independent and separate project is not automatically Evasion.
 
@@ -632,11 +774,15 @@ BlackRift Studios will not use a copyright takedown procedure where no valid cop
 
 ## 34. Copyright and Rights Enforcement
 
+A breach of this Agreement is not automatically a copyright infringement. Some breaches are purely contractual or licensing breaches. Copyright or related-rights enforcement, including takedown procedures, is used where BlackRift Studios has an actual lawful copyright or related-rights basis for doing so, distinct from a contractual breach of this Agreement.
+
 BlackRift Studios may enforce its copyright, trademarks, contractual rights, and other legally protected interests where applicable.
 
-Potential remedies may include platform reports, hosting-provider notices, copyright takedown notices where a lawful basis exists, requests for removal, suspension of contractual permissions, and civil legal action.
+Potential remedies may include platform reports, hosting-provider notices, copyright takedown notices where a lawful basis exists, including notices under the United States Digital Millennium Copyright Act (17 U.S.C. § 512), notices under Article 16 of Regulation (EU) 2022/2065, and equivalent procedures, requests for removal, suspension of contractual permissions, and civil legal action.
 
 A violation of another platform's rules or data-protection law does not automatically constitute copyright infringement.
+
+Use of the Software outside the scope of the licence granted by this Agreement, including conduct described in Sections 24, 24B, and 24D, is unlicensed use. Where it involves an act reserved to the rightsholder, BlackRift Studios may treat it as infringement as well as breach of this Agreement, including where the Derivative Reimplementation is distributed by someone other than the person who created it.
 
 ## 34A. Remedies
 
@@ -671,6 +817,34 @@ Where consent is the legal basis, consent must be requested separately in the ma
 Refusing optional telemetry must not remove unrelated normal functionality or reduce performance.
 
 BlackRift Studios does not sell personal data.
+
+## 35A. Non-Invasive Enforcement and Remote Verification
+
+BlackRift Studios does not support invasive, device-level, persistent, or continuous background monitoring digital rights management. Where BlackRift Studios Software includes an enforcement or anti-piracy mechanism, that mechanism is designed to be minimal, occasional, and limited to the purpose described in this Section.
+
+Where a BlackRift Studios mod or Software component contacts an official BlackRift Studios server for enforcement purposes, that contact is solely to ask whether the relevant build, distribution, or product is blacklisted or otherwise confirmed non-compliant under this Agreement.
+
+A verification request of this kind must be limited to the minimum information reasonably needed to identify the relevant build, distribution, or product, together with the ordinary network metadata inherently exposed by making a network request. It must not include gameplay tracking, hardware profiling, scanning of unrelated files or worlds, account tracking, or other telemetry unrelated to that compliance check.
+
+The Software receives the verification result, may act on it as described in this Section, and then discards it. The result of a verification check is not stored beyond what is reasonably necessary to act on it and is not used to continuously monitor the End User.
+
+Where a verification check confirms that the relevant build, distribution, or product is blacklisted or non-compliant, the Software's response is limited to refusing to initialise the affected BlackRift Studios component or disabling that component's own functionality. Enforcement under this Section must not corrupt worlds or save data, damage files, interfere with unrelated mods or software, degrade the End User's device, or access or affect data unrelated to the affected component.
+
+A project that actually uses remote verification under this Section must disclose that fact clearly in the project's own documentation or privacy information.
+
+## 35B. Local Runtime Compatibility Checks
+
+BlackRift Studios Software may include a local check that detects whether it is running on an Unsupported Runtime or another environment it does not support.
+
+Such a check runs locally, does not need to contact any server, and does not by itself collect or transmit data. It may inspect only what is reasonably necessary to identify the runtime environment.
+
+Where a check detects an Unsupported Runtime, the Software's response is limited to refusing to load or disabling the affected BlackRift Studios component, and it should give a clear message where technically possible. The safeguards in Section 35A apply. A check must not corrupt worlds or save data, damage files, interfere with unrelated mods or software, or degrade the End User's device.
+
+A check under this Section must not be applied to the official Minecraft: Java Edition software or to a Recognised Compatibility Layer.
+
+A project that uses a check under this Section must disclose that fact clearly in its own documentation.
+
+Such a check is a technical protection measure of BlackRift Studios to the extent applicable law recognises it as one. Section 20 applies to attempts to circumvent it.
 
 ## 36. Security
 
@@ -740,7 +914,7 @@ These projects may:
 5. Work around limitations.
 6. Extend functionality through lawful external integration.
 
-This permission does not automatically permit redistribution of modified BlackRift Studios binaries, substantial protected BlackRift Studios code, or a rebranded copy of the original project.
+This permission does not automatically permit redistribution of modified BlackRift Studios binaries, substantial protected BlackRift Studios code, or a rebranded copy of the original project. It does not permit Automated Translation, a Derivative Reimplementation, or a project that causes the Software to run on an Unsupported Runtime.
 
 An external addon or patch remains owned by the person who independently created it.
 
@@ -763,7 +937,7 @@ Reasonable archival copies may be maintained where genuinely necessary for prese
 
 This permission does not automatically permit commercial resale, relicensing, rebranding, or redistribution as a maintained replacement for the official BlackRift Studios project.
 
-The AI training and commercial product-development restrictions in Section 24 continue to apply to EOL Software.
+The AI training and commercial product-development restrictions in Section 24, and Sections 24B and 24D, continue to apply to EOL Software. Automated technical research under this Section does not include supplying EOL Software to an AI System to reproduce, translate, or reimplement it.
 
 EOL means official development ended. It does not mean ownership ended.
 
@@ -843,7 +1017,7 @@ An ordinary breach that can reasonably be corrected will normally be handled und
 
 Immediate termination may occur where expressly permitted by Part IX.
 
-Provisions concerning ownership, intellectual property, accrued enforcement rights, confidentiality where applicable, AI training restrictions, liability, governing law, and provisions intended by their nature to survive termination remain effective after termination.
+Provisions concerning ownership, intellectual property, accrued enforcement rights, confidentiality where applicable, AI training restrictions, Automated Translation, Derivative Reimplementation, liability, governing law, and provisions intended by their nature to survive termination remain effective after termination.
 
 ## 47. Licence Versions and Amendments
 
@@ -852,6 +1026,8 @@ Each Software release should identify the BRSSLA version that governs that relea
 BRSSLA LTS and BRSSLA EOL remain lifecycle subversions of their applicable main BRSSLA version unless expressly stated otherwise.
 
 A newer BRSSLA version does not automatically rewrite the terms attached to an older Software release unless a lawful migration mechanism or separate agreement clearly provides otherwise.
+
+The absence of an express provision in an earlier BRSSLA version is not a grant of permission. Rights not expressly granted by an earlier version remain reserved, and acts reserved to the rightsholder by copyright law remain so whichever version applies.
 
 New Software releases may be published under a newer BRSSLA version.
 
@@ -886,5 +1062,5 @@ Good-faith requests for clarification are encouraged.
 ---
 
 **BlackRift Studios**
-**BRSSLA Version 2.0.0**
+**BRSSLA Version 2.2.0**
 **Copyright © 2026 BlackRift Studios. All rights reserved.**

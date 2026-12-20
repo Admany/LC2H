@@ -8,7 +8,6 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 @Mixin(value = MultiChunk.class, remap = false)
 public interface MultiChunkAccessor {
-
     @Accessor("areasize")
     int lc2h$getAreaSize();
 
@@ -20,5 +19,4 @@ public interface MultiChunkAccessor {
 
     @Accessor("MULTICHUNKS")
     TimedCache<ChunkCoord, MultiChunk> lc2h$getCache();
-
 }

@@ -9,10 +9,6 @@ public final class WorldParityLegacyArtifacts {
     private WorldParityLegacyArtifacts() {
     }
 
-    public static boolean isLegacyMatrix(String matrixId) {
-        return RETIRED_MATRIX_ID.equals(matrixId);
-    }
-
     public static boolean isActiveMatrix(String matrixId) {
         return ACTIVE_MATRIX_ID.equals(matrixId);
     }

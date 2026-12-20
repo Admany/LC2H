@@ -2,9 +2,11 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Lane,
     [string]$JavaPath = "C:\Program Files\Eclipse Adoptium\jdk-21.0.8.9-hotspot\bin\java.exe",
+    [string]$LaunchArgsFile = "libraries/net/minecraftforge/forge/1.20.1-47.4.13/win_args.txt",
     [int]$ReadyTimeoutSeconds = 180,
     [int]$PostReadySeconds = 4,
     [int]$PostCommandSeconds = 0,
+    [int]$ShutdownTimeoutSeconds = 45,
     [string]$JfrFile = "",
     [string[]]$JvmArgs = @(),
     [string[]]$Commands = @()
@@ -29,8 +31,9 @@ $extraJvmArguments = if ($JvmArgs.Count -eq 0) {
         if ($_ -match '\s') { '"' + ($_ -replace '"', '\\"') + '"' } else { $_ }
     }) -join " ")
 }
-$startInfo.Arguments = "-Xms2G -Xmx8G$jfrArgument$extraJvmArguments @libraries/net/minecraftforge/forge/1.20.1-47.4.13/win_args.txt nogui"
+$startInfo.Arguments = "-Xms2G -Xmx8G$jfrArgument$extraJvmArguments @`"$LaunchArgsFile`" nogui"
 $startInfo.UseShellExecute = $false
+$startInfo.CreateNoWindow = $true
 $startInfo.RedirectStandardInput = $true
 $startInfo.RedirectStandardOutput = $true
 $startInfo.RedirectStandardError = $true
@@ -38,6 +41,7 @@ $startInfo.RedirectStandardError = $true
 $process = [System.Diagnostics.Process]::new()
 $process.StartInfo = $startInfo
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$launchStartedUtc = [DateTime]::UtcNow
 [void]$process.Start()
 
 $stdout = [System.IO.File]::Create((Join-Path $lanePath "stdout-run.txt"))
@@ -48,7 +52,8 @@ $stderrCopy = $process.StandardError.BaseStream.CopyToAsync($stderr)
 $ready = $false
 $deadline = [DateTime]::UtcNow.AddSeconds($ReadyTimeoutSeconds)
 while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
-    if (Test-Path -LiteralPath $logPath) {
+    if ((Test-Path -LiteralPath $logPath) -and
+        (Get-Item -LiteralPath $logPath).LastWriteTimeUtc -ge $launchStartedUtc) {
         $tail = Get-Content -LiteralPath $logPath -Tail 16 -ErrorAction SilentlyContinue
         if ($tail -match "Done \(") {
             $ready = $true
@@ -74,13 +79,24 @@ if ($ready) {
     }
 }
 
+if (-not $process.HasExited -and -not [string]::IsNullOrWhiteSpace($JfrFile)) {
+    $diagnosticTool = Join-Path (Split-Path -Parent $JavaPath) "jcmd.exe"
+    if (Test-Path -LiteralPath $diagnosticTool) {
+        & $diagnosticTool $process.Id JFR.dump 'filename=lc2h-benchmark.jfr' | Out-Null
+        $dumpPath = Join-Path $lanePath 'lc2h-benchmark.jfr'
+        if (Test-Path -LiteralPath $dumpPath) {
+            Copy-Item -LiteralPath $dumpPath -Destination $JfrFile -Force
+        }
+    }
+}
+
 if (-not $process.HasExited) {
     $process.StandardInput.WriteLine("stop")
     $process.StandardInput.Flush()
 }
 
 $forcedStop = $false
-if (-not $process.WaitForExit(45000)) {
+if (-not $process.WaitForExit($ShutdownTimeoutSeconds * 1000)) {
     $forcedStop = $true
     $process.Kill()
     $process.WaitForExit()

@@ -27,7 +27,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Mixin(value = Config.class, remap = false)
 public class MixinConfig {
-
     @Shadow
     private static Map<ResourceKey<Level>, String> dimensionProfileCache;
 
@@ -55,7 +54,6 @@ public class MixinConfig {
             return;
         }
 
-        // If profiles aren't ready, don't fix anything yet.
         if (ProfileSetup.STANDARD_PROFILES.isEmpty()) {
             return;
         }
@@ -67,20 +65,17 @@ public class MixinConfig {
                     return;
                 }
             } catch (Throwable ignored) {
-                // If we can't read it, fall through to validation.
             }
         }
 
         LostCityProfile profile = ProfileSetup.STANDARD_PROFILES.get(profileName);
         if (profile == null) {
-            // Try to load it from disk (config/lostcities/profiles/<name>.json).
             LostCityProfile loaded = lc2h$loadProfileFromDisk(profileName);
             if (loaded != null) {
                 ProfileSetup.STANDARD_PROFILES.put(profileName, loaded);
                 return;
             }
 
-            // Hard fallback: keep worldgen alive by forcing a known profile.
             String fallback = ProfileSetup.STANDARD_PROFILES.containsKey("default") ? "default" : null;
             if (fallback != null) {
                 if (lc2h$missingSelectedProfileWarning.compareAndSet(false, true)) {

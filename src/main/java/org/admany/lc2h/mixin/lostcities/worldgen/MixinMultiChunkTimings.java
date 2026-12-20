@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(value = MultiChunk.class, remap = false)
 public class MixinMultiChunkTimings {
-
     private static final boolean ENABLE_INFO_TIMINGS = Boolean.getBoolean("lc2h.lostcities.multichunk_timings");
 
     @Redirect(

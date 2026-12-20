@@ -14,10 +14,6 @@ import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
-/**
- * Publishes immutable multibuilding cell ownership before BuildingInfo can
- * reuse an older single-building characteristic for the same chunk.
- */
 public final class MultiBuildingFootprintRegistry {
     private static final ConcurrentHashMap<IDimensionInfo, ProviderState> PROVIDERS = new ConcurrentHashMap<>();
     private static final LongAdder AREAS_PUBLISHED = new LongAdder();

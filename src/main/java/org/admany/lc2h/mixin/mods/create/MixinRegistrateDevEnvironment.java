@@ -6,13 +6,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Keeps Create's bundled Registrate from treating the ForgeGradle MCP runtime
- * as a strict Registrate development environment. That mode turns unused
- * registration callbacks into fatal errors and makes Create unreliable in
- * LC2H's runtime validation lanes. Normal production runtimes already report
- * false here, so this only changes the development environment.
- */
 @Pseudo
 @Mixin(targets = "com.tterrag.registrate.AbstractRegistrate", remap = false)
 public abstract class MixinRegistrateDevEnvironment {

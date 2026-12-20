@@ -5,7 +5,7 @@ import net.minecraft.world.level.Level;
 
 public class ChunkCoord {
     private static final java.util.Map<String, java.util.Map<Long, ChunkCoord>> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final int MAX_CACHE_SIZE = 10000; 
+    private static final int MAX_CACHE_SIZE = 10000;
     private static final java.util.concurrent.atomic.AtomicInteger cacheSize = new java.util.concurrent.atomic.AtomicInteger(0);
 
     private final String dimension;
@@ -82,24 +82,6 @@ public class ChunkCoord {
 
     public ChunkCoord offset(int dx, int dz) {
         return ChunkCoord.of(dimension, chunkX + dx, chunkZ + dz);
-    }
-
-
-    public long packKey() {
-        int dimHash = (dimension == null) ? 0 : dimension.toLowerCase().hashCode();
-        int cx = chunkX & 0xffff;
-        int cz = chunkZ & 0xffff;
-        int low = (cx << 16) | cz;
-        return (((long) dimHash) << 32) | (low & 0xffffffffL);
-    }
-
-    public static long packWorldKey(String dim, int worldX, int worldZ) {
-        String d = normalizeDimension(dim);
-        int dimHash = (d == null) ? 0 : d.toLowerCase().hashCode();
-        int cx = (worldX >> 4) & 0xffff;
-        int cz = (worldZ >> 4) & 0xffff;
-        int low = (cx << 16) | cz;
-        return (((long) dimHash) << 32) | (low & 0xffffffffL);
     }
 
     @Override

@@ -17,7 +17,6 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public class ChunkPriorityManager {
-
     private record ViewSample(
         ResourceLocation dimension,
         double x,

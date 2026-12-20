@@ -1,0 +1,43 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.25'
+}
+
+version = '1.0.0'
+group = 'org.admany.lc2hparity'
+base { archivesName = 'lc2hparity-neoforge-1.21.11' }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+sourceSets {
+    main {
+        java { srcDirs = [file('../common/src/main/java'), file('src/main/java')] }
+    }
+}
+
+dependencies {
+    implementation 'net.neoforged:neoforge:21.11.38-beta'
+}
+
+// Lanes: -Plc2hparity.runDir=<dir>; that dir's mods/ holds Lost Cities (+ LC2H + Quantified API for the test lane).
+def laneDir = (findProperty('lc2hparity.runDir') ?: 'run').toString()
+def passProps = ['lc2hparity.radius', 'lc2hparity.mode', 'lc2hparity.centerX', 'lc2hparity.centerZ',
+                 'lc2hparity.window', 'lc2hparity.resultFile', 'lc2hparity.commands']
+
+runs {
+    server {
+        workingDirectory file(laneDir)
+        argument '--nogui'
+        modSource project.sourceSets.main
+        passProps.each { p ->
+            def v = findProperty(p)
+            if (v != null && v.toString().trim()) { systemProperty p, v.toString() }
+        }
+        def extra = findProperty('lc2hparity.jvmArgs')
+        if (extra != null && extra.toString().trim()) {
+            extra.toString().split(' ').each { a -> if (a.trim()) jvmArgument a.trim() }
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

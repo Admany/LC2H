@@ -7,7 +7,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class Lc2hTimingRegistry {
-
     private static final ConcurrentHashMap<String, TimingCounter> COUNTERS = new ConcurrentHashMap<>();
 
     private Lc2hTimingRegistry() {

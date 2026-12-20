@@ -15,7 +15,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
+import org.admany.lc2h.util.runtime.Lc2hRuntimeModes;
 import org.admany.lc2h.util.ResourceLocations;
 import org.admany.lc2h.worldgen.apply.ShadowBlockMutationApplier;
 import org.admany.lc2h.worldgen.lostcities.DeferredTreeQueue;

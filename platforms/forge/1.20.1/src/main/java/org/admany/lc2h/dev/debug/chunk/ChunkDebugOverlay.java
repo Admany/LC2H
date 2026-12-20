@@ -20,7 +20,6 @@ import org.admany.lc2h.LC2H;
 @OnlyIn(Dist.CLIENT)
 @Mod.EventBusSubscriber(modid = LC2H.MODID, value = Dist.CLIENT)
 public final class ChunkDebugOverlay {
-
     private static volatile ChunkDebugSelection SELECTION = new ChunkDebugSelection(false, null, null, null, null, null);
 
     private ChunkDebugOverlay() {

@@ -5,7 +5,6 @@ import mcjty.lostcities.worldgen.IDimensionInfo;
 import org.admany.lc2h.LC2H;
 import org.admany.lc2h.util.cache.CacheTtl;
 import org.admany.lc2h.worldgen.dag.LostCityDagScheduler;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
 import org.admany.lc2h.worldgen.noise.CheapChunkNoiseField;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
 import org.admany.quantified.core.common.util.TaskScheduler;
@@ -16,7 +15,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class AsyncTerrainFeaturePlanner {
-
     private static final ConcurrentHashMap<ChunkCoord, Long> COMPUTATION_CACHE = new ConcurrentHashMap<>();
     private static final long COMPUTATION_CACHE_TTL_MS = Math.max(30_000L,
         Long.getLong("lc2h.terrainFeature.cacheTtlMs", TimeUnit.MINUTES.toMillis(20)));
@@ -26,8 +24,6 @@ public final class AsyncTerrainFeaturePlanner {
         Integer.getInteger("lc2h.terrainFeature.cachePruneEvery", 128));
     private static final AtomicInteger COMPUTATION_CACHE_PRUNE_COUNTER = new AtomicInteger(0);
 
-    public static final ConcurrentHashMap<ChunkCoord, float[]> GPU_DATA_CACHE = new ConcurrentHashMap<>();
-
     private AsyncTerrainFeaturePlanner() {
     }
 
@@ -35,12 +31,6 @@ public final class AsyncTerrainFeaturePlanner {
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(coord, "coord");
 
-        float[] gpuData = GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE);
-        if (gpuData != null) {
-            GPUMemoryManager.markAsHot(coord);
-            TaskScheduler.recordExternalGpuTask();
-            return;
-        }
         if (!AsyncChunkWarmup.shouldAcceptPreschedule()) {
             return;
         }
@@ -57,10 +47,6 @@ public final class AsyncTerrainFeaturePlanner {
             LC2H.LOGGER.debug("Starting preSchedule for {}", coord);
         }
         long startTime = System.nanoTime();
-
-        if (AsyncChunkWarmup.deferChunkPrescheduleToGpu(provider, coord, "terrain-feature")) {
-            return;
-        }
 
         if (LostCityDagScheduler.isEnabled()) {
             LostCityDagScheduler.submitTerrainFeatures(provider, coord)
@@ -82,93 +68,7 @@ public final class AsyncTerrainFeaturePlanner {
             () -> runTerrainFeatureComputation(coord, provider, debugLogging, startTime));
     }
 
-    private static void injectGPUData(ChunkCoord coord, float[] gpuData, IDimensionInfo provider) {
-        if (gpuData != null && gpuData.length >= 4 && gpuData.length < (16 * 16 * 4)) {
-            injectChunkSummary(coord, gpuData, provider);
-            return;
-        }
-        if (gpuData == null || gpuData.length < (16 * 16 * 4)) {
-            return;
-        }
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                int blockIndex = x * 16 + z;
-                int dataBaseIndex = blockIndex * 4;
 
-                float gpuHeight = gpuData[dataBaseIndex];
-                float gpuExcavation = gpuData[dataBaseIndex + 1];
-                float gpuRuinType = gpuData[dataBaseIndex + 2];
-                float gpuPaletteIndex = gpuData[dataBaseIndex + 3];
-
-                int heightMod = (int) gpuHeight;
-                cacheHeightModification(coord, x, z, 62 + heightMod);
-
-                int excavationDepth = Math.max(0, (int) gpuExcavation);
-                cacheExcavationData(coord, x, z, excavationDepth);
-
-                String ruinType = gpuRuinType > 0.5f ? determineRuinType(coord, x, z, provider) : null;
-                cacheRuinData(coord, x, z, ruinType);
-
-                String materialPalette = determineMaterialPaletteFromGPU(gpuPaletteIndex);
-                cacheMaterialPalette(coord, x, z, materialPalette);
-
-                double noise = gpuHeight * 0.1;
-                cacheNoiseValue(coord, x, z, noise);
-
-                boolean connectedNorth = isConnectedGPU(coord, x, z, 0, -1, gpuData);
-                boolean connectedSouth = isConnectedGPU(coord, x, z, 0, 1, gpuData);
-                boolean connectedEast = isConnectedGPU(coord, x, z, 1, 0, gpuData);
-                boolean connectedWest = isConnectedGPU(coord, x, z, -1, 0, gpuData);
-                cacheConnectivityData(coord, x, z, connectedNorth, connectedSouth, connectedEast, connectedWest);
-            }
-        }
-    }
-
-    private static void injectChunkSummary(ChunkCoord coord, float[] gpuData, IDimensionInfo provider) {
-        int height = 62 + Math.round(gpuData[1]);
-        int excavation = Math.max(0, Math.round(gpuData[2]));
-        int flags = Math.round(gpuData[3]);
-        String ruinType = (flags & 0x1) != 0 ? determineRuinType(coord, 8, 8, provider) : null;
-        String palette = determineMaterialPaletteFromGPU((flags >> 1) & 0x3);
-
-        cacheHeightModification(coord, 8, 8, height);
-        cacheExcavationData(coord, 8, 8, excavation);
-        cacheRuinData(coord, 8, 8, ruinType);
-        cacheMaterialPalette(coord, 8, 8, palette);
-        cacheNoiseValue(coord, 8, 8, gpuData[0]);
-        cacheConnectivityData(coord, 8, 8, true, true, true, true);
-    }
-
-    private static String determineMaterialPaletteFromGPU(float paletteIndex) {
-        int index = (int) Math.abs(paletteIndex) % 4;
-        switch (index) {
-            case 0: return "stone_palette";
-            case 1: return "brick_palette";
-            case 2: return "wood_palette";
-            case 3: return "mixed_palette";
-            default: return "default_palette";
-        }
-    }
-
-    private static boolean isConnectedGPU(ChunkCoord coord, int x, int z, int dx, int dz, float[] gpuData) {
-        int nx = x + dx;
-        int nz = z + dz;
-        if (nx < 0 || nx >= 16 || nz < 0 || nz >= 16) {
-            return false;
-        }
-
-        int currentIndex = (x * 16 + z) * 4;
-        int neighborIndex = (nx * 16 + nz) * 4;
-
-        if (currentIndex >= gpuData.length || neighborIndex >= gpuData.length) {
-            return false;
-        }
-
-        float currentHeight = gpuData[currentIndex];
-        float neighborHeight = gpuData[neighborIndex];
-
-        return Math.abs(currentHeight - neighborHeight) < 2.0f;
-    }
 
     private static void computeTerrainModifications(ChunkCoord coord, IDimensionInfo provider) {
         precomputeNoiseData(coord);
@@ -324,15 +224,10 @@ public final class AsyncTerrainFeaturePlanner {
     private static void cacheConnectivityData(ChunkCoord coord, int x, int z, boolean n, boolean s, boolean e, boolean w) {
     }
 
-    public static void flushPendingTerrainBatches() {
-        PlannerBatchQueue.flushKind(PlannerTaskKind.TERRAIN_FEATURE);
-    }
-
     public static void shutdown() {
         try {
             LC2H.LOGGER.info("AsyncTerrainFeaturePlanner: Shutting down");
             COMPUTATION_CACHE.clear();
-            GPU_DATA_CACHE.clear();
 
             LC2H.LOGGER.info("AsyncTerrainFeaturePlanner: Shutdown complete");
         } catch (Exception e) {
@@ -358,14 +253,7 @@ public final class AsyncTerrainFeaturePlanner {
 
     private static void runTerrainFeatureComputation(ChunkCoord coord, IDimensionInfo provider, boolean debugLogging, long startTime) {
         try {
-            float[] gpuData = GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE);
-            if (gpuData != null) {
-                GPUMemoryManager.markAsHot(coord);
-                TaskScheduler.recordExternalGpuTask();
-                injectGPUData(coord, gpuData, provider);
-            } else {
-                computeTerrainModifications(coord, provider);
-            }
+            computeTerrainModifications(coord, provider);
 
             if (debugLogging) {
                 long endTime = System.nanoTime();

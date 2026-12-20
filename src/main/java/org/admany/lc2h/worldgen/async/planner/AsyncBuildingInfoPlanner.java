@@ -5,23 +5,18 @@ import mcjty.lostcities.worldgen.IDimensionInfo;
 import mcjty.lostcities.api.LostChunkCharacteristics;
 import net.minecraft.server.MinecraftServer;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.concurrency.async.AsyncManager;
 import org.admany.lc2h.data.cache.CacheBudgetManager;
 import org.admany.lc2h.concurrency.parallel.AdaptiveBatchController;
 import org.admany.lc2h.concurrency.parallel.AdaptiveConcurrencyLimiter;
 import org.admany.lc2h.dev.diagnostics.Lc2hTimingRegistry;
 import org.admany.lc2h.util.server.ServerTickLoad;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
-import org.admany.quantified.api.QuantifiedAPI;
 import org.admany.quantified.core.common.parallel.config.ParallelConfig;
 import org.admany.quantified.core.common.parallel.metrics.ParallelMetrics;
 import org.admany.quantified.core.common.util.TaskScheduler;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,7 +25,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 public final class AsyncBuildingInfoPlanner {
-
     private static final ConcurrentHashMap<ChunkCoord, Object> BUILDING_INFO_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<ChunkCoord, Long> BUILDING_INFO_CACHE_TS = new ConcurrentHashMap<>();
     private static final CacheBudgetManager.CacheGroup BUILDING_INFO_BUDGET =
@@ -110,7 +104,7 @@ public final class AsyncBuildingInfoPlanner {
     private static final ThreadLocal<Integer> INTERNAL_DEPTH = ThreadLocal.withInitial(() -> 0);
 
     private static final int BUILDING_INFO_OVERRIDE = Integer.getInteger("lc2h.buildinginfo.parallelism", -1);
-    private static final int BUILDING_INFO_MAX = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors()));
+    private static final int BUILDING_INFO_MAX = Math.max(1, Math.min(8, org.admany.lc2h.concurrency.CpuBudget.WORKERS));
     private static final AdaptiveConcurrencyLimiter LIMITER = new AdaptiveConcurrencyLimiter(2, 1, BUILDING_INFO_MAX);
     private static final AtomicLong UNSAFE_ASYNC_WARMUPS_AVOIDED = new AtomicLong();
 
@@ -133,9 +127,6 @@ public final class AsyncBuildingInfoPlanner {
     private static final int READY_DRAIN_MAX = Math.max(32,
         Integer.getInteger("lc2h.buildinginfo.readyDrainMax", 512));
 
-    public static final ConcurrentHashMap<ChunkCoord, float[]> GPU_DATA_CACHE = new ConcurrentHashMap<>();
-    private static final int SPAWN_PREFETCH_LIMIT = Math.max(32,
-        Integer.getInteger("lc2h.spawnsearch.prefetchLimit", 256));
     private static final ConcurrentHashMap<ChunkCoord, Boolean> SPAWN_PREFETCH = new ConcurrentHashMap<>();
     private static final AtomicInteger SPAWN_PREFETCH_COUNT = new AtomicInteger();
 
@@ -159,80 +150,12 @@ public final class AsyncBuildingInfoPlanner {
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(coord, "coord");
 
-        if (GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE) != null) {
-            GPUMemoryManager.markAsHot(coord);
-            TaskScheduler.recordExternalGpuTask();
-            return;
-        }
         if (!AsyncChunkWarmup.shouldAcceptPreschedule()) {
             return;
         }
 
-        /*
-         * BuildingInfo is live worldgen state, not an immutable DAG payload.
-         * Its constructor may synchronously request chunks from ServerChunkCache,
-         * which deadlocks/stalls when executed on a Quantified worker. Prime only
-         * the independent MultiChunk plan here. The real owner thread constructs
-         * BuildingInfo once and MixinBuildingInfo's provider-scoped cache serves
-         * all later reads.
-         */
         UNSAFE_ASYNC_WARMUPS_AVOIDED.incrementAndGet();
         AsyncMultiChunkPlanner.ensureScheduled(provider, coord);
-    }
-
-    public static void preSchedulePriority(IDimensionInfo provider, ChunkCoord coord) {
-        Objects.requireNonNull(provider, "provider");
-        Objects.requireNonNull(coord, "coord");
-
-        // Spawn search is latency-sensitive, but BuildingInfo still owns live
-        // chunk/world state. Priority must not change that ownership rule.
-        UNSAFE_ASYNC_WARMUPS_AVOIDED.incrementAndGet();
-        AsyncMultiChunkPlanner.ensureScheduled(provider, coord);
-    }
-
-    public static void preSchedulePriorityBatch(IDimensionInfo provider, List<ChunkCoord> coords) {
-        if (provider == null || coords == null || coords.isEmpty()) {
-            return;
-        }
-        for (ChunkCoord coord : coords) {
-            if (coord != null) {
-                UNSAFE_ASYNC_WARMUPS_AVOIDED.incrementAndGet();
-                AsyncMultiChunkPlanner.ensureScheduled(provider, coord);
-            }
-        }
-    }
-
-    public static boolean isSpawnPrefetchSaturated() {
-        return SPAWN_PREFETCH_COUNT.get() >= SPAWN_PREFETCH_LIMIT;
-    }
-
-    public static int getSpawnPrefetchCount() {
-        return SPAWN_PREFETCH_COUNT.get();
-    }
-
-    public static Object getIfReady(ChunkCoord coord) {
-        long now = System.currentTimeMillis();
-        consumeReady(coord, now);
-        Object cached = getCachedEntry(coord, now);
-        if (cached == null) {
-            return null;
-        }
-        if (cached instanceof FailureMarker fm) {
-            long nowNs = System.nanoTime();
-            if (fm.canRetry(nowNs)) {
-                removeCachedEntry(coord, cached);
-            }
-            return null;
-        }
-        if (cached instanceof InFlightMarker) {
-            return null;
-        }
-        if (cached instanceof mcjty.lostcities.worldgen.lost.BuildingInfo) {
-            touchTimestamp(coord, now);
-            return cached;
-        }
-        // Defensive measure - we never expose sentinel values to callers.
-        return null;
     }
 
     public static void syncWarmup(IDimensionInfo provider, ChunkCoord coord) {
@@ -256,11 +179,6 @@ public final class AsyncBuildingInfoPlanner {
             }
         }
 
-        if (GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE) != null) {
-            GPUMemoryManager.markAsHot(coord);
-            TaskScheduler.recordExternalGpuTask();
-            return;
-        }
 
         ensureMultiChunkReady(provider, coord, false);
         tuneIfNeeded();
@@ -271,7 +189,6 @@ public final class AsyncBuildingInfoPlanner {
             return;
         }
 
-        // This reserves the entry while computing synchronously.
         if (BUILDING_INFO_CACHE.putIfAbsent(coord, new InFlightMarker()) != null) {
             token.close();
             return;
@@ -312,17 +229,6 @@ public final class AsyncBuildingInfoPlanner {
         }
     }
 
-    public static void flushPendingBuildingBatches() {
-        PlannerBatchQueue.flushKind(PlannerTaskKind.BUILDING_INFO);
-    }
-
-    /**
-     * Invalidate warmup markers for a multichunk area.
-     *
-     * LC2H may pre-warm BuildingInfo/characteristics before the corresponding MultiChunk (multibuilding
-     * plan) is available. When the multichunk plan arrives, we must allow those chunks to be warmed
-     * again so BuildingInfo caches can be rebuilt consistently.
-     */
     public static void invalidateArea(ChunkCoord topLeft, int areaSize) {
         if (topLeft == null || areaSize <= 0) {
             return;
@@ -342,7 +248,6 @@ public final class AsyncBuildingInfoPlanner {
                     CacheBudgetManager.recordRemove(BUILDING_INFO_BUDGET, key);
                 }
                 BUILDING_INFO_CACHE_TS.remove(key);
-                GPU_DATA_CACHE.remove(key);
             }
         }
     }
@@ -352,7 +257,6 @@ public final class AsyncBuildingInfoPlanner {
             LC2H.LOGGER.info("AsyncBuildingInfoPlanner: Shutting down");
             BUILDING_INFO_CACHE.clear();
             BUILDING_INFO_CACHE_TS.clear();
-            GPU_DATA_CACHE.clear();
             READY_RESULTS.clear();
             READY_QUEUE.clear();
             LIMITER_RETRY_ENTRIES.clear();
@@ -423,13 +327,12 @@ public final class AsyncBuildingInfoPlanner {
         }
 
         return String.format(java.util.Locale.ROOT,
-            "cache=%d inFlight=%d failed=%d ready=%d readyQueue=%d gpu=%d pending=%d spawnPrefetch=%d limiter=%d/%d retries=%d spawnRetries=%d skippedWarmups=%d unsafeAsyncAvoided=%d",
+            "cache=%d inFlight=%d failed=%d ready=%d readyQueue=%d pending=%d spawnPrefetch=%d limiter=%d/%d retries=%d spawnRetries=%d skippedWarmups=%d unsafeAsyncAvoided=%d",
             cached,
             inFlight,
             failed,
             READY_RESULTS.size(),
             READY_QUEUE.size(),
-            GPU_DATA_CACHE.size(),
             pendingBuilding,
             SPAWN_PREFETCH_COUNT.get(),
             LIMITER.availableSlots(),
@@ -438,19 +341,6 @@ public final class AsyncBuildingInfoPlanner {
             SPAWN_RETRY_TOTAL.get(),
             SKIPPED_FULL_WARMUPS.get(),
             UNSAFE_ASYNC_WARMUPS_AVOIDED.get());
-    }
-
-    public static boolean consumeGpuWarmup(ChunkCoord coord) {
-        if (coord == null) {
-            return false;
-        }
-        if (GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE) == null) {
-            return false;
-        }
-        GPUMemoryManager.markAsHot(coord);
-        clearWarmupReservation(coord);
-        TaskScheduler.recordExternalGpuTask();
-        return true;
     }
 
     private static void runBuildingInfo(IDimensionInfo provider,
@@ -513,75 +403,6 @@ public final class AsyncBuildingInfoPlanner {
             Lc2hTimingRegistry.record(highPriority ? "building_info.high_priority_total" : "building_info.async_total", elapsedNs);
             token.close();
         }
-    }
-
-    private static void runBuildingInfoBatch(IDimensionInfo provider, java.util.List<ChunkCoord> coords) {
-        if (provider == null || coords == null || coords.isEmpty()) {
-            return;
-        }
-        long batchStartNs = System.nanoTime();
-        for (ChunkCoord coord : coords) {
-            long entryStartNs = System.nanoTime();
-            try {
-                long prepStartNs = System.nanoTime();
-                if (!ensureMultiChunkReady(provider, coord, true)) {
-                    Lc2hTimingRegistry.record("building_info.wait_multichunk_spawn", 1L);
-                    Lc2hTimingRegistry.record("building_info.ensure_multichunk_ready", System.nanoTime() - prepStartNs);
-                    rescheduleAwaitingMultiChunk(provider, coord, false, batchStartNs, true);
-                    continue;
-                }
-                Lc2hTimingRegistry.record("building_info.ensure_multichunk_ready", System.nanoTime() - prepStartNs);
-
-                if (AsyncChunkWarmup.ensureImmediateGpuAssist(provider, coord, "building-info-batch", 0L)) {
-                    if (!consumeGpuWarmup(coord)) {
-                        clearWarmupReservation(coord);
-                    }
-                    Lc2hTimingRegistry.record("building_info.gpu_redirect_batch", 1L);
-                    continue;
-                }
-
-                AdaptiveConcurrencyLimiter.Token token = LIMITER.tryEnter();
-                if (token == null) {
-                    Lc2hTimingRegistry.record("building_info.limiter_blocked", 1L);
-                    rescheduleLimiterBlocked(provider, coord, false, batchStartNs, true);
-                    continue;
-                }
-                try {
-                    INTERNAL_DEPTH.set(INTERNAL_DEPTH.get() + 1);
-                    long characteristicsStartNs = System.nanoTime();
-                    LostChunkCharacteristics characteristics = mcjty.lostcities.worldgen.lost.BuildingInfo.getChunkCharacteristics(coord, provider);
-                    Lc2hTimingRegistry.record("building_info.characteristics", System.nanoTime() - characteristicsStartNs);
-                    if (shouldSkipFullWarmup(characteristics)) {
-                        SKIPPED_FULL_WARMUPS.incrementAndGet();
-                        clearWarmupReservation(coord);
-                        Lc2hTimingRegistry.record("building_info.skip_full", 1L);
-                        continue;
-                    }
-
-                    long getInfoStartNs = System.nanoTime();
-                    Object buildingInfo = mcjty.lostcities.worldgen.lost.BuildingInfo.getBuildingInfo(coord, provider);
-                    Lc2hTimingRegistry.record("building_info.get_info", System.nanoTime() - getInfoStartNs);
-
-                    long acceptStartNs = System.nanoTime();
-                    acceptBuildingInfoResult(coord, buildingInfo, System.currentTimeMillis());
-                    Lc2hTimingRegistry.record("building_info.accept_result", System.nanoTime() - acceptStartNs);
-                } catch (Throwable t) {
-                    long acceptStartNs = System.nanoTime();
-                    acceptBuildingInfoResult(coord, new FailureMarker(System.nanoTime() + FAILURE_RETRY_DELAY_NS), System.currentTimeMillis());
-                    Lc2hTimingRegistry.record("building_info.accept_failure", System.nanoTime() - acceptStartNs);
-                } finally {
-                    INTERNAL_DEPTH.set(INTERNAL_DEPTH.get() - 1);
-                    long elapsedNs = System.nanoTime() - entryStartNs;
-                    recordTiming(elapsedNs);
-                    Lc2hTimingRegistry.record("building_info.batch_entry", elapsedNs);
-                    token.close();
-                }
-            } finally {
-                SPAWN_PREFETCH.remove(coord);
-                SPAWN_PREFETCH_COUNT.decrementAndGet();
-            }
-        }
-        Lc2hTimingRegistry.record("building_info.batch_total", System.nanoTime() - batchStartNs);
     }
 
     private static void rescheduleLimiterBlocked(IDimensionInfo provider,
@@ -817,7 +638,7 @@ public final class AsyncBuildingInfoPlanner {
         lastTuneNs = now;
 
         int desired = 2;
-        int cpu = Runtime.getRuntime().availableProcessors();
+        int cpu = org.admany.lc2h.concurrency.CpuBudget.WORKERS;
         int max = Math.max(1, Math.min(BUILDING_INFO_MAX, Math.max(2, cpu - 1)));
 
         long ewma = EWMA_NANOS_PER_TASK.get();
@@ -911,15 +732,6 @@ public final class AsyncBuildingInfoPlanner {
             CacheBudgetManager.recordAccess(BUILDING_INFO_BUDGET, coord);
         }
         maybePrune(nowMs);
-    }
-
-    private static void touchTimestamp(ChunkCoord coord, long nowMs) {
-        if (coord == null) {
-            return;
-        }
-        if (BUILDING_INFO_CACHE_TS.containsKey(coord)) {
-            BUILDING_INFO_CACHE_TS.put(coord, nowMs);
-        }
     }
 
     private static boolean isFresh(ChunkCoord coord, long nowMs) {
@@ -1033,20 +845,6 @@ public final class AsyncBuildingInfoPlanner {
         if (prev == null) {
             READY_QUEUE.add(coord);
         }
-    }
-
-    private static void consumeReady(ChunkCoord coord, long nowMs) {
-        if (coord == null) {
-            return;
-        }
-        ReadyResult ready = READY_RESULTS.remove(coord);
-        if (ready == null) {
-            return;
-        }
-        if ((nowMs - ready.nowMs) > READY_TTL_MS) {
-            return;
-        }
-        putCachedEntry(ready.coord, ready.value, ready.nowMs);
     }
 
     private static void trimReadyQueue() {

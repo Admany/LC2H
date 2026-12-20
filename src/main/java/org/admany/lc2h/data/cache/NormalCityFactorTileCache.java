@@ -15,9 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.Objects;
 
-/** Exact 32 by 32 city-factor fields shared by overlapping LC planners. */
 public final class NormalCityFactorTileCache {
-
     public static final int TILE_SIDE = 32;
 
     private static final int MAX_TILES = Math.max(128,
@@ -93,8 +91,6 @@ public final class NormalCityFactorTileCache {
                         throw failure;
                     }
                 } else {
-                    // A planner never parks behind a vanilla caller. Its local
-                    // exact tile is still reused for every following cell.
                     result = build(builder, tileX * TILE_SIDE, tileZ * TILE_SIDE);
                 }
             }

@@ -9,10 +9,6 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.admany.lc2h.worldgen.lostcities.LostCitiesGuiPreviewGuard;
 
-/**
- * Owns the replacement BuildingInfo caches outside the transformed mixin class.
- * This gives multichunk publication a direct, reliable invalidation path.
- */
 public final class BuildingInfoCacheRegistry {
     private static final ConcurrentMap<Object, BuildingInfoCacheScope> SCOPES = new ConcurrentHashMap<>();
     private static final BuildingInfoCacheScope FALLBACK_SCOPE = new BuildingInfoCacheScope();

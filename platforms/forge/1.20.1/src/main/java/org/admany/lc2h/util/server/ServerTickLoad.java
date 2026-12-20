@@ -9,7 +9,6 @@ import org.admany.lc2h.compat.ChunkyCompat;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class ServerTickLoad {
-
     private static final double EWMA_ALPHA = 0.15D;
     private static final long CONFIG_REFRESH_NS = java.util.concurrent.TimeUnit.SECONDS.toNanos(1);
 

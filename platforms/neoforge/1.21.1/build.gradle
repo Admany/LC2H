@@ -39,6 +39,33 @@ def neoExcludedSources = [
     'org/admany/lc2h/mixin/lostcities/spawn/MixinForgeEventHandlersBedFix.java'
 ] as Set
 
+def srgToMojmap = [
+    'm_88315_': 'render',
+    'm_5754_': 'worldGenSettingsLifecycle',
+    'm_246739_': 'isDebug',
+    'm_269260_': 'confirmWorldCreation',
+    'm_8119_': 'tick',
+    'm_7731_': 'setBlock',
+    'm_8055_': 'getBlockState',
+    'm_6425_': 'getFluidState',
+    'm_7433_': 'isStateAtPosition',
+    'm_6325_': 'getChunk',
+    'm_46819_': 'getChunk',
+    'm_6522_': 'getChunk',
+    'm_142674_': 'place',
+    'm_121945_': 'relative',
+    'm_155264_': 'create',
+    'm_207104_': 'computeSubstance',
+    'm_209215_': 'lambda$new$0',
+    'm_255037_': 'createStructures',
+    'm_226850_': 'placeInChunk',
+    'm_7898_': 'canSurvive',
+    'm_6339_': 'clearRemoved',
+    'f_188032_': 'data',
+    'f_188101_': 'storage',
+    'f_188102_': 'palette'
+]
+
 def packageReplacements = [
     'net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext': 'org.admany.lc2h.neoforge.compat.FMLJavaModLoadingContext',
     'net.minecraftforge.common.MinecraftForge': 'net.neoforged.neoforge.common.NeoForge',
@@ -90,6 +117,8 @@ tasks.register('prepareNeoForgeSources') {
                 output.parentFile.mkdirs()
                 def text = source.getText('UTF-8')
                 packageReplacements.each { from, to -> text = text.replace(from, to) }
+                srgToMojmap.each { from, to -> text = text.replace(from, to) }
+                text = text.replace('DhRoughSurfaceGenerator_forge', 'DhRoughSurfaceGenerator_neoforge')
                 // Keep the NeoForge implementation in its own namespace so a
                 // single omni jar can carry it beside the Forge classes.
                 def preservedNeoPackage = '__LC2H_NEO_PACKAGE__.'
@@ -109,9 +138,15 @@ tasks.register('prepareNeoForgeSources') {
                 text = text.replace('resident.getStatus()', 'resident.getPersistedStatus()')
                 text = text.replace('resolved.getStatus()', 'resolved.getPersistedStatus()')
                 text = text.replace('loaded.getStatus()', 'loaded.getPersistedStatus()')
+                text = text.replace('neighborChunk.getStatus()', 'neighborChunk.getPersistedStatus()')
+                text = text.replace('33 + ChunkStatus.getDistance(ChunkStatus.FEATURES)', 'net.minecraft.server.level.ChunkLevel.byStatus(ChunkStatus.FEATURES)')
+                text = text.replace('-ChunkStatus.getDistance(ChunkStatus.FEATURES)', '-(net.minecraft.server.level.ChunkLevel.byStatus(ChunkStatus.FEATURES) - 33)')
+                text = text.replace('result.left().isEmpty()', '!result.isSuccess()')
                 // Descriptor literals are not affected by Java import rewrites.
                 // NeoForge moved ChunkStatus into the status subpackage.
                 text = text.replace('net/minecraft/world/level/chunk/ChunkStatus', 'net/minecraft/world/level/chunk/status/ChunkStatus')
+                text = text.replaceAll(/@OnlyIn\([^)]*\)\s*/, '')
+                text = text.replaceAll(/import net\.(minecraftforge|neoforged)\.api\.distmarker\.OnlyIn;\s*\n/, '')
                 text = text.replace('renderBackground(gfx);', 'renderBackground(gfx, 0, 0, 0.0F);')
                 text = text.replace('super.mouseScrolled(mouseX, mouseY, delta)', 'super.mouseScrolled(mouseX, mouseY, 0.0D, delta)')
                 text = text.replace('public boolean mouseScrolled(double mouseX, double mouseY, double delta)', 'public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double delta)')
@@ -134,6 +169,10 @@ tasks.register('prepareNeoForgeSources') {
                 text = text.replace('result.right().map(ChunkHolder.ChunkLoadingFailure::toString).orElse("<unknown>")', 'result.getError()')
                 if (text.contains('ChunkResult<ChunkAccess>') && !text.contains('import net.minecraft.server.level.ChunkResult;')) {
                     text = text.replace('import net.minecraft.server.level.ChunkHolder;', 'import net.minecraft.server.level.ChunkHolder;\nimport net.minecraft.server.level.ChunkResult;')
+                }
+                if (relative.endsWith('MixinBeardifierCellFilter.java')) {
+                    text = text.replace('protected static double getBuryContribution(int dx, int dy, int dz)', 'protected static double getBuryContribution(double dx, double dy, double dz)')
+                    text = text.replace('d0 += getBuryContribution(i1, l1, j1);', 'd0 += getBuryContribution((double) i1, (double) l1 / 2.0D, (double) j1);')
                 }
                 if (relative.endsWith('MixinNoiseBasedChunkGeneratorTerrainGate.java')) {
                     text = text.replace('fillFromNoise(Ljava/util/concurrent/Executor;Lnet/minecraft/world/level/levelgen/blending/Blender;', 'fillFromNoise(Lnet/minecraft/world/level/levelgen/blending/Blender;')
@@ -196,12 +235,18 @@ runs {
         workingDirectory project.file('run')
     }
     server {
-        workingDirectory project.file('run')
+        workingDirectory project.file(findProperty('lc2h.runDir') ?: 'run')
+        systemProperty 'lc2h.dev.previewProbe', findProperty('lc2h.previewProbe') ?: 'false'
         programArgument '--nogui'
     }
 }
 
+repositories {
+    maven { url = 'https://api.modrinth.com/maven' }
+}
+
 dependencies {
+    compileOnly('maven.modrinth:distanthorizons:9w34y8ai') { transitive = false }
     implementation "net.neoforged:neoforge:${project.property('neoforge_version')}"
     implementation files(quantifiedJar)
     implementation files(lostCitiesJar)
@@ -230,10 +275,28 @@ tasks.named('processResources', ProcessResources).configure {
                 .replace('    "lostcities.spawn.MixinForgeEventHandlersBedFix",\n', '')
         }
     }
+    ['lostcities', 'chunkdriver'].each { extra ->
+        from(file("../../forge/1.20.1/src/main/resources/mixins.lc2h.${extra}.json")) {
+            rename { "mixins.lc2h.${extra}.neoforge.json" }
+        }
+    }
     filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta', 'mixins.lc2h.neoforge.json']) {
         expand props + [project: project]
     }
     doLast {
+        ['lostcities', 'chunkdriver'].each { extra ->
+            def extraFile = file("${layout.buildDirectory.get().asFile}/resources/main/mixins.lc2h.${extra}.neoforge.json")
+            if (extraFile.exists()) {
+                def extraText = extraFile.getText('UTF-8')
+                extraText = extraText.replace('org.admany.lc2h.mixin', 'org.admany.lc2h.neoforge.mixin')
+                extraText = extraText.replaceAll('(?m)^\\s*"refmap":\\s*"mixins\\.lc2h\\.refmap\\.json",?\\s*\\r?\\n', '')
+                extraText = extraText.replace('"compatibilityLevel": "JAVA_13"', '"compatibilityLevel": "JAVA_21"')
+                extraText = extraText.replace('"required": true', '"required": false')
+                extraText = extraText.replace('  },\r\n}', '  }\r\n}')
+                extraText = extraText.replace('  },\n}', '  }\n}')
+                extraFile.setText(extraText, 'UTF-8')
+            }
+        }
         def mixinFile = file("${layout.buildDirectory.get().asFile}/resources/main/mixins.lc2h.neoforge.json")
         if (mixinFile.exists()) {
             def mixinText = mixinFile.getText('UTF-8')
@@ -248,6 +311,7 @@ tasks.named('processResources', ProcessResources).configure {
             mixinText = mixinText.replaceAll(/(?m)^\s*"accessor\.minecraft\.WorldGenRegionAccessor",\s*\r?\n/, '')
             // NeoForge uses its named 1.21.1 classes; do not carry over the Forge SRG refmap.
             mixinText = mixinText.replaceAll('(?m)^\\s*"refmap":\\s*"mixins\\.lc2h\\.refmap\\.json",?\\s*\\r?\\n', '')
+            mixinText = mixinText.replace('"compatibilityLevel": "JAVA_13"', '"compatibilityLevel": "JAVA_21"')
             mixinText = mixinText.replace('  },\r\n}', '  }\r\n}')
             mixinText = mixinText.replace('  },\n}', '  }\n}')
             mixinFile.setText(mixinText, 'UTF-8')
@@ -256,6 +320,7 @@ tasks.named('processResources', ProcessResources).configure {
 }
 
 tasks.named('jar', Jar).configure {
+    from('../../../LICENSE')
     archiveFileName = "lc2h-neoforge-1.21.1-${project.property('mod_version')}.jar"
     manifest {
         attributes(

@@ -14,26 +14,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Reuses DH's read-only LevelChunk wrapper inside one generated region.
- *
- * <p>DH already caches the underlying ChunkAccess by coordinate, but its
- * 1.20.1 Forge bridge constructs a new ImposterProtoChunk for every getChunk
- * call. Lost Cities performs many neighbour reads, so that otherwise cheap
- * conversion becomes a dominant allocation and ThreadingDetector cost.</p>
- */
 @Pseudo
 @Mixin(targets = "com.seibel.distanthorizons.common.wrappers.worldGeneration.mimicObject.DhLitWorldGenRegion_forge", remap = false)
 public abstract class MixinDhLitWorldGenRegionChunkCache {
-
     @Unique
     private final ConcurrentHashMap<Long, ImposterProtoChunk> lc2h$imposterChunks = new ConcurrentHashMap<>();
 
-    /**
-     * DH's public FULL-chunk lookup acquires its region lock before delegating
-     * to getChunk(...). A cached immutable wrapper can be returned before that
-     * lock without changing chunk ownership or generation semantics.
-     */
     @Inject(method = "m_6325_(II)Lnet/minecraft/world/level/chunk/ChunkAccess;",
         at = @At("HEAD"), cancellable = true, require = 1)
     private void lc2h$reuseFullImposterChunk(int chunkX,
@@ -42,11 +28,6 @@ public abstract class MixinDhLitWorldGenRegionChunkCache {
         lc2h$returnCached(chunkX, chunkZ, cir);
     }
 
-    /**
-     * DH has a second status-aware entry point which also locks before calling
-     * the four-argument lookup. ImposterProtoChunk wraps a completed
-     * LevelChunk, so it satisfies every requested status.
-     */
     @Inject(method = "m_46819_(IILnet/minecraft/world/level/chunk/ChunkStatus;)Lnet/minecraft/world/level/chunk/ChunkAccess;",
         at = @At("HEAD"), cancellable = true, require = 1)
     private void lc2h$reuseStatusImposterChunk(int chunkX,

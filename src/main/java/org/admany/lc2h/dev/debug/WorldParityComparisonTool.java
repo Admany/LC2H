@@ -2,10 +2,6 @@ package org.admany.lc2h.dev.debug;
 
 import java.nio.file.Path;
 
-/**
- * Offline entry point for comparing two already-captured parity exports with
- * the exact classifier used by the packaged world-parity runner.
- */
 public final class WorldParityComparisonTool {
     private WorldParityComparisonTool() {
     }

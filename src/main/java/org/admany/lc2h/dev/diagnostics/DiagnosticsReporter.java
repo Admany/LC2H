@@ -14,10 +14,9 @@ import org.admany.lc2h.worldgen.async.planner.AsyncTerrainCorrectionPlanner;
 import org.admany.lc2h.worldgen.async.planner.AsyncTerrainFeaturePlanner;
 import org.admany.lc2h.worldgen.async.planner.PlannerBatchQueue;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
-import org.admany.lc2h.tweaks.TweaksActorSystem;
+import org.admany.lc2h.concurrency.pipeline.TweaksActorSystem;
 import org.admany.lc2h.util.chunk.ChunkPostProcessor;
 import org.admany.lc2h.worldgen.lostcities.CityTerrainClearance;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
 import org.admany.lc2h.worldgen.lostcities.LostCityFeatureGuards;
 import org.admany.lc2h.worldgen.lostcities.LostCityTerrainFeatureGuards;
 import org.admany.lc2h.worldgen.lostcities.LostCitiesGenerationLocks;
@@ -25,7 +24,7 @@ import org.admany.lc2h.worldgen.lostcities.DeferredTreeEventHandler;
 import org.admany.lc2h.worldgen.lostcities.TreeCompatTracker;
 import org.admany.lc2h.worldgen.lostcities.TreeCapturePolicy;
 import org.admany.lc2h.worldgen.lostcities.ChunkDriverBlockEntityCleanup;
-import org.admany.lc2h.world.cleanup.VineClusterCleaner;
+import org.admany.lc2h.worldgen.cleanup.VineClusterCleaner;
 import org.admany.lc2h.dev.debug.MultiChunkParityHarness;
 import org.admany.lc2h.dev.debug.WorldParityLegacyArtifacts;
 import org.admany.quantified.api.QuantifiedAPI;
@@ -40,9 +39,7 @@ import java.util.Comparator;
 import java.util.Locale;
 import java.util.Map;
 
-
 public final class DiagnosticsReporter {
-
     private static final ScheduledExecutorService SCHED = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "lc2h-diagnostics");
         t.setDaemon(true);
@@ -68,10 +65,6 @@ public final class DiagnosticsReporter {
             AsyncMultiChunkPlanner.telemetrySummary());
         LC2H.LOGGER.info("[LC2H] PerfSnapshot {} FastMultiChunkPlanner={}", label,
             org.admany.lc2h.worldgen.lostcities.FastMultiChunkPlanner.diagnostics());
-        LC2H.LOGGER.info("[LC2H] PerfSnapshot {} ExactCityCenterGPU={}", label,
-            org.admany.lc2h.worldgen.gpu.CityCenterGpuCache.diagnostics());
-        LC2H.LOGGER.info("[LC2H] PerfSnapshot {} TerrainCorrectionGPU={}", label,
-            org.admany.lc2h.worldgen.gpu.TerrainCorrectionGpuPipeline.diagnostics());
         LC2H.LOGGER.info("[LC2H] TerrainDensity: {} | floorBridge={}",
             org.admany.lc2h.worldgen.terrain.MountainCityBlendDiagnostics.diagnostics(),
             org.admany.lc2h.worldgen.terrain.CityTerrainPlanBridge.diagnostics());
@@ -127,7 +120,6 @@ public final class DiagnosticsReporter {
                 long hits = AsyncChunkWarmup.getCacheHits();
                 long misses = AsyncChunkWarmup.getCacheMisses();
                 int planned = AsyncMultiChunkPlanner.getPlannedCount();
-                int gpuData = AsyncMultiChunkPlanner.getGpuDataCacheSize();
                 int applyQueue = MainThreadChunkApplier.getQueueSize();
                 PlannerBatchQueue.PlannerBatchStats plannerStats = PlannerBatchQueue.snapshotStats();
                 int inflight = TweaksActorSystem.getInFlightCount();
@@ -154,11 +146,11 @@ public final class DiagnosticsReporter {
                 String generationLock = LostCitiesGenerationLocks.diagnostics();
 
                 if (org.admany.lc2h.config.ConfigManager.ENABLE_DEBUG_LOGGING) {
-                    LC2H.LOGGER.info("[LC2H] diagnostics: scans={}, regionsQueued={}, regionActiveBatches={}, regionHits={}, regionMisses={}, planned={}, gpuData={}, applyQueue={}, plannerBatches={}, plannerPendingTasks={}, tweaksInFlight={}, tweaksValidated={}, parallelActiveSlices={}, parallelQueuedSlices={}, parallelCacheHits={}, parallelCacheMisses={}, multichunk={}, multichunkParity={}, criticalHooks={}, trees={}, treeCompat={}, treePolicy={}, vineCleaner={}, terrainClearance={}, generationLock={}, shadowApply={}, lcDiskCache={}, lifecycle={}, parityLegacy={}, hotpaths={}",
-                        scans, regions, active, hits, misses, planned, gpuData, applyQueue, plannerStats.batchCount(), plannerStats.pendingTasks(), inflight, validated, parallelActive, parallelQueued, cacheHits, cacheMisses, multichunkTelemetry, multichunkParity, criticalHooks, deferredTrees, treeCompat, treePolicy, vineCleaner, terrainClearance, generationLock, shadowApply, lcDiskCache, lifecycle, parityLegacy, hotpaths);
+                    LC2H.LOGGER.info("[LC2H] diagnostics: scans={}, regionsQueued={}, regionActiveBatches={}, regionHits={}, regionMisses={}, planned={}, applyQueue={}, plannerBatches={}, plannerPendingTasks={}, tweaksInFlight={}, tweaksValidated={}, parallelActiveSlices={}, parallelQueuedSlices={}, parallelCacheHits={}, parallelCacheMisses={}, multichunk={}, multichunkParity={}, criticalHooks={}, trees={}, treeCompat={}, treePolicy={}, vineCleaner={}, terrainClearance={}, generationLock={}, shadowApply={}, lcDiskCache={}, lifecycle={}, parityLegacy={}, hotpaths={}",
+                        scans, regions, active, hits, misses, planned, applyQueue, plannerStats.batchCount(), plannerStats.pendingTasks(), inflight, validated, parallelActive, parallelQueued, cacheHits, cacheMisses, multichunkTelemetry, multichunkParity, criticalHooks, deferredTrees, treeCompat, treePolicy, vineCleaner, terrainClearance, generationLock, shadowApply, lcDiskCache, lifecycle, parityLegacy, hotpaths);
                 } else {
-                    LC2H.LOGGER.debug("[LC2H] diagnostics: scans={}, regionsQueued={}, regionActiveBatches={}, regionHits={}, regionMisses={}, planned={}, gpuData={}, applyQueue={}, plannerBatches={}, plannerPendingTasks={}, tweaksInFlight={}, tweaksValidated={}, parallelActiveSlices={}, parallelQueuedSlices={}, parallelCacheHits={}, parallelCacheMisses={}, multichunk={}, multichunkParity={}, criticalHooks={}, trees={}, treeCompat={}, treePolicy={}, vineCleaner={}, terrainClearance={}, generationLock={}, shadowApply={}, lcDiskCache={}, lifecycle={}, parityLegacy={}, hotpaths={}",
-                        scans, regions, active, hits, misses, planned, gpuData, applyQueue, plannerStats.batchCount(), plannerStats.pendingTasks(), inflight, validated, parallelActive, parallelQueued, cacheHits, cacheMisses, multichunkTelemetry, multichunkParity, criticalHooks, deferredTrees, treeCompat, treePolicy, vineCleaner, terrainClearance, generationLock, shadowApply, lcDiskCache, lifecycle, parityLegacy, hotpaths);
+                    LC2H.LOGGER.debug("[LC2H] diagnostics: scans={}, regionsQueued={}, regionActiveBatches={}, regionHits={}, regionMisses={}, planned={}, applyQueue={}, plannerBatches={}, plannerPendingTasks={}, tweaksInFlight={}, tweaksValidated={}, parallelActiveSlices={}, parallelQueuedSlices={}, parallelCacheHits={}, parallelCacheMisses={}, multichunk={}, multichunkParity={}, criticalHooks={}, trees={}, treeCompat={}, treePolicy={}, vineCleaner={}, terrainClearance={}, generationLock={}, shadowApply={}, lcDiskCache={}, lifecycle={}, parityLegacy={}, hotpaths={}",
+                        scans, regions, active, hits, misses, planned, applyQueue, plannerStats.batchCount(), plannerStats.pendingTasks(), inflight, validated, parallelActive, parallelQueued, cacheHits, cacheMisses, multichunkTelemetry, multichunkParity, criticalHooks, deferredTrees, treeCompat, treePolicy, vineCleaner, terrainClearance, generationLock, shadowApply, lcDiskCache, lifecycle, parityLegacy, hotpaths);
                 }
 
                 if (scans > 200 || regions > 50 || inflight > 100 || planned > 50 || parallelQueued > 2048 || parallelActive > 512 || applyQueue > 100 || plannerStats.pendingTasks() > 200) {
@@ -278,12 +270,6 @@ public final class DiagnosticsReporter {
 
             long internalEntries = 0L;
             long internalBytes = 0L;
-
-            internalEntries += GPUMemoryManager.getCachedEntryCount();
-            internalBytes += GPUMemoryManager.getCachedBytes();
-
-            internalEntries += GPUMemoryManager.getDiskCacheEntryCount();
-            internalBytes += GPUMemoryManager.getDiskCacheBytes();
 
             long featureEntries = FeatureCache.getLocalEntryCount();
             internalEntries += featureEntries;

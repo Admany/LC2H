@@ -11,8 +11,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.admany.lc2h.dev.diagnostics.Lc2hTimingRegistry;
 
 public final class LostCitiesGenerationLocks {
-
-    private static final int STRIPES = clampPow2(Integer.getInteger("lc2h.lostcities.genLockStripes", 64), 1, 4096);
+    private static final int STRIPES = clampPow2(Integer.getInteger("lc2h.lostcities.genLockStripes", 1024), 1, 4096);
     private static final int SHIFT = Math.max(0, Integer.getInteger("lc2h.lostcities.genLockShift", 2));
 
     private static final ReentrantLock[] LOCKS = createLocks(STRIPES);
@@ -98,28 +97,8 @@ public final class LostCitiesGenerationLocks {
         }
     }
 
-    public static LockToken acquireChunkStripeLock(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
-        if (!isEnabled() || PlannerHotPath.shouldAvoidBlocking()) {
-            return new LockToken(null, false);
-        }
-
-        int gx = chunkX >> SHIFT;
-        int gz = chunkZ >> SHIFT;
-        int dimHash = dimension != null ? dimension.location().hashCode() : 0;
-        int h = mix(dimHash ^ (gx * 73471) ^ (gz * 91283));
-        ReentrantLock lock = LOCKS[h & (STRIPES - 1)];
-        acquire(lock);
-        ACTIVE_HOLDERS.incrementAndGet();
-        LAST_ACTIVITY_NANOS.set(System.nanoTime());
-        return new LockToken(lock, true);
-    }
-
     public static int activeHolders() {
         return ACTIVE_HOLDERS.get();
-    }
-
-    public static long nanosSinceActivity() {
-        return Math.max(0L, System.nanoTime() - LAST_ACTIVITY_NANOS.get());
     }
 
     private static long acquire(ReentrantLock lock) {

@@ -9,10 +9,9 @@ import org.admany.lc2h.config.ConfigManager;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public class LiveMonitor {
-
     private static long lastLogMs = 0L;
     private static int lastCacheSize = -1;
-    private static final long LOG_INTERVAL_MS = 5_000L; // 5s between logs
+    private static final long LOG_INTERVAL_MS = 5_000L;
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {

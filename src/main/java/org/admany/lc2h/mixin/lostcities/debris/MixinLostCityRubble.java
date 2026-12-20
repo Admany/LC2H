@@ -14,12 +14,9 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public abstract class MixinLostCityRubble {
-
     @Redirect(method = "generateRuins", at = @At(value = "INVOKE", target = "Lmcjty/lostcities/worldgen/ChunkDriver;add(Lnet/minecraft/world/level/block/state/BlockState;)Lmcjty/lostcities/worldgen/ChunkDriver;"))
     private ChunkDriver lc2h_guardRubblePlacement(ChunkDriver driver, BlockState state, BuildingInfo info) {
         if (!ConfigManager.ENABLE_EXPLOSION_DEBRIS) {
-            // generateRuins uses add(air) for the actual ruin cut-out.  Debris
-            // suppression must never consume that structural removal write.
             if (state != null && state.isAir()) {
                 return driver.add(state);
             }

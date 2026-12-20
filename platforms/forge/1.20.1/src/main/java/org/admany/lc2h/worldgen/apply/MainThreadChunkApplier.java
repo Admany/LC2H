@@ -37,10 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
-
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public class MainThreadChunkApplier {
-
     private record PriorityAnchors(
         double spawnX,
         double spawnZ,
@@ -123,7 +121,6 @@ public class MainThreadChunkApplier {
     private static final java.util.concurrent.ConcurrentHashMap<ChunkCoord, Boolean> TICKER_REREGISTER_PENDING =
         new java.util.concurrent.ConcurrentHashMap<>();
 
-
     public static void enqueueChunkApplication(ChunkCoord chunk, Runnable applicationTask) {
         if (chunk == null || applicationTask == null) {
             return;
@@ -147,7 +144,6 @@ public class MainThreadChunkApplier {
             return;
         }
 
-        // Coalesce by chunk: keep only the latest task per chunk and queue each chunk once.
         if (PENDING_TASKS.putIfAbsent(chunk, applicationTask) != null) {
             PENDING_TASKS.put(chunk, applicationTask);
             return;
@@ -156,8 +152,6 @@ public class MainThreadChunkApplier {
         double priorityDistanceSq = calculatePriorityDistanceSq(chunk);
         APPLICATION_QUEUE.offer(new ChunkQueueEntry(chunk, priorityDistanceSq));
 
-        // Fast path - we apply prepared work ASAP on the server thread instead of waiting for tick END.
-        // This still uses the same drain() budget logic, and remains main-thread only for better performance.
         scheduleDrain();
     }
 
@@ -294,7 +288,7 @@ public class MainThreadChunkApplier {
             return;
         }
         ChunkCoord coord = new ChunkCoord(level.dimension(), levelChunk.getPos().x, levelChunk.getPos().z);
-        // Defer ticker re-registration by 1 tick so modded BEs (notably Create) are fully constructed.
+
         enqueueTickerReRegister(server, coord);
     }
 
@@ -336,7 +330,6 @@ public class MainThreadChunkApplier {
         }
         final boolean cullOutOfView = playerCount > 0;
 
-        // getAverageTickTime() returns ms-per-tick - higher values mean more overloaded.
         double avgTickMs = 50.0;
         try {
             avgTickMs = server.getAverageTickTime();
@@ -352,10 +345,10 @@ public class MainThreadChunkApplier {
             budgetNs = STARTUP_TICK_BUDGET_NS;
             maxTasks = STARTUP_MAX_TASKS_PER_TICK;
         } else if (avgTickMs >= 70.0 || elapsedMs >= 45.0D) {
-            budgetNs = TimeUnit.MILLISECONDS.toNanos(0); // This is effectively 1 task
+            budgetNs = TimeUnit.MILLISECONDS.toNanos(0);
             maxTasks = 1;
         } else if (avgTickMs >= 45.0 || elapsedMs >= 30.0D) {
-            budgetNs = TimeUnit.MILLISECONDS.toNanos(0); // This is effectively 1 task
+            budgetNs = TimeUnit.MILLISECONDS.toNanos(0);
             maxTasks = 1;
         } else if (avgTickMs > 30.0) {
             budgetNs = DEFAULT_TICK_BUDGET_NS;
@@ -408,7 +401,6 @@ public class MainThreadChunkApplier {
                 break;
             }
         }
-
     }
 
     private static void enqueueCreateRefresh(ChunkCoord chunk) {
@@ -430,13 +422,6 @@ public class MainThreadChunkApplier {
             return;
         }
         CREATE_CHUNK_REFRESH_TASKS.offer(new CreateChunkRefreshTask(chunk, nowTick + 1L));
-    }
-
-    public static void requestCreateRefresh(ServerLevel level, net.minecraft.world.level.ChunkPos pos) {
-        if (level == null || pos == null) {
-            return;
-        }
-        enqueueCreateRefresh(new ChunkCoord(level.dimension(), pos.x, pos.z));
     }
 
     private static void enqueueRefinedStorageRefresh(ChunkCoord chunk) {
@@ -772,7 +757,7 @@ public class MainThreadChunkApplier {
                     if (scheduledPositions.add(wheelPos.asLong()) && markCreateBlockRefreshPending(chunk, wheelPos)) {
                         updates.add(new CreateRefreshTask(chunk, wheelPos, state, nowTick + 1L));
                     }
-                    
+
                     for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                         BlockPos otherWheel = wheelPos.relative(dir, 2);
                         int ocx = otherWheel.getX() >> 4;

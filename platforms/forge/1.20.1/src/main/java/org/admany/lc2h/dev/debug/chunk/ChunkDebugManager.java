@@ -16,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class ChunkDebugManager {
-
     private static final Map<UUID, Session> SESSIONS = new ConcurrentHashMap<>();
 
     private ChunkDebugManager() {

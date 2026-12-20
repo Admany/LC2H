@@ -13,6 +13,7 @@ import net.minecraft.world.level.CommonLevelAccessor;
 import org.admany.lc2h.data.cache.LostCitiesCacheBudgetManager;
 import org.admany.lc2h.worldgen.async.planner.AsyncMultiChunkPlanner;
 import org.admany.lc2h.worldgen.lostcities.FastMultiChunkPlanner;
+import org.admany.lc2h.worldgen.lostcities.MultiBuildingFootprintAudit;
 import org.admany.lc2h.worldgen.lostcities.MultiBuildingFootprintRegistry;
 import org.admany.lc2h.worldgen.lostcities.MultiChunkPlanningCache;
 import org.admany.lc2h.worldgen.lostcities.PlannerHotPath;
@@ -26,13 +27,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = MultiChunk.class, remap = false)
 public class MixinMultiChunk {
-
-    /*
-     * The asynchronous multichunk planner feeds the replacement
-     * BuildingInfo path. It cannot safely run while Lost Cities owns the
-     * native BuildingInfo monitor because native characteristic construction
-     * calls MultiChunk.getOrCreate recursively. Keep both paths paired.
-     */
     @Unique
     private static final boolean LC2H_CONCURRENT_BUILDING_INFO =
         Boolean.parseBoolean(System.getProperty("lc2h.concurrentBuildingInfo", "false"));
@@ -49,6 +43,7 @@ public class MixinMultiChunk {
     private void lc2h$beginPlanningCache(IDimensionInfo provider, CallbackInfoReturnable<MultiChunk> cir) {
         MultiChunk self = (MultiChunk) (Object) this;
         if (FastMultiChunkPlanner.tryPlan(self, provider)) {
+            MultiBuildingFootprintAudit.audit(provider, self);
             cir.setReturnValue(self);
             cir.cancel();
             return;
@@ -58,6 +53,7 @@ public class MixinMultiChunk {
 
     @Inject(method = "calculateBuildings", at = @At("RETURN"))
     private void lc2h$endPlanningCache(IDimensionInfo provider, CallbackInfoReturnable<MultiChunk> cir) {
+        MultiBuildingFootprintAudit.audit(provider, (MultiChunk) (Object) this);
         MultiChunkPlanningCache.end();
     }
 

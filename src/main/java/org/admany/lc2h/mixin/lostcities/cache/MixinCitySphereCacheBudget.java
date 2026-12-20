@@ -17,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Mixin(value = CitySphere.class, remap = false)
 public class MixinCitySphereCacheBudget {
-
     @Shadow @Final @Mutable
     private static Map<ChunkCoord, CitySphere> CITY_SPHERE_CACHE;
 

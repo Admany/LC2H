@@ -6,11 +6,12 @@ import mcjty.lostcities.config.LostCityProfile;
 import mcjty.lostcities.varia.ChunkCoord;
 import mcjty.lostcities.worldgen.IDimensionInfo;
 import mcjty.lostcities.worldgen.lost.BuildingInfo;
-import mcjty.lostcities.worldgen.lost.City;
 import mcjty.lostcities.worldgen.lost.Highway;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import org.admany.lc2h.worldgen.terrain.IntercityHighwayIndex;
+import org.admany.lc2h.util.cache.CachePruneGate;
+import org.admany.lc2h.util.ClaimableFuture;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,17 +24,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class ChunkRoleProbe {
-
     private static final long TTL_MS = Math.max(5_000L,
         Long.getLong("lc2h.chunkRoleProbe.ttlMs", TimeUnit.MINUTES.toMillis(10)));
-    private static final int PRUNE_EVERY = Math.max(128,
-        Integer.getInteger("lc2h.chunkRoleProbe.pruneEvery", 512));
+    private static final CachePruneGate PRUNE_GATE = new CachePruneGate(Math.min(TTL_MS, 30_000L));
 
     private static final ConcurrentHashMap<ChunkCoord, Entry> CACHE = new ConcurrentHashMap<>();
-    /** Provider-scoped cache of raw Lost Cities terrain predicates. */
+
     private static final ConcurrentHashMap<IDimensionInfo, ConcurrentHashMap<ChunkCoord, Probe>>
         TERRAIN_CACHE = new ConcurrentHashMap<>();
-    /** Prepare cold stable probes off the structure-placement worker. */
+
     private static final AtomicInteger STABLE_PREWARM_THREAD_IDS = new AtomicInteger();
     private static final ThreadPoolExecutor STABLE_PREWARM_EXECUTOR =
         new ThreadPoolExecutor(
@@ -50,24 +49,8 @@ public final class ChunkRoleProbe {
                 return thread;
             },
             new ThreadPoolExecutor.AbortPolicy());
-    private static final AtomicInteger CHARACTERISTICS_PREWARM_THREAD_IDS = new AtomicInteger();
-    private static final ThreadPoolExecutor CHARACTERISTICS_PREWARM_EXECUTOR =
-        new ThreadPoolExecutor(
-            1,
-            1,
-            30L,
-            TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(64),
-            runnable -> {
-                Thread thread = new Thread(runnable,
-                    "lc2h-characteristics-prewarm-" + CHARACTERISTICS_PREWARM_THREAD_IDS.incrementAndGet());
-                thread.setDaemon(true);
-                thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
-                return thread;
-            },
-            new ThreadPoolExecutor.AbortPolicy());
     private static final ConcurrentHashMap<IDimensionInfo,
-        ConcurrentHashMap<ChunkCoord, CompletableFuture<Probe>>> STABLE_FLIGHTS =
+        ConcurrentHashMap<ChunkCoord, ClaimableFuture<Probe>>> STABLE_FLIGHTS =
         new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<IDimensionInfo,
         ConcurrentHashMap<ChunkCoord, CompletableFuture<LostChunkCharacteristics>>> CHARACTERISTICS_FLIGHTS =
@@ -76,14 +59,12 @@ public final class ChunkRoleProbe {
     private static final AtomicLong STABLE_PREWARM_COMPLETED = new AtomicLong();
     private static final AtomicLong STABLE_PREWARM_REJECTED = new AtomicLong();
     private static final AtomicLong STABLE_CONTENTION_FALLBACKS = new AtomicLong();
-    private static final AtomicLong CHARACTERISTICS_PREWARM_SUBMITTED = new AtomicLong();
-    private static final AtomicLong CHARACTERISTICS_PREWARM_COMPLETED = new AtomicLong();
-    private static final AtomicLong CHARACTERISTICS_PREWARM_REJECTED = new AtomicLong();
     private static final AtomicLong STABLE_LIFECYCLE = new AtomicLong();
-    private static final AtomicInteger OP_COUNTER = new AtomicInteger(0);
     private static final boolean TREE_SURFACE_RAIL_ONLY =
         Boolean.parseBoolean(System.getProperty("lc2h.treeSafety.surfaceRailOnly", "true"));
-    private static final Probe EMPTY_PROBE = new Probe(false, false, 0, false, -1, false, false, false, false);
+    private static final int MAX_INTERNED_PROBES = 4096;
+    private static final ConcurrentHashMap<Probe, Probe> INTERNED_PROBES = new ConcurrentHashMap<>();
+    private static final Probe EMPTY_PROBE = internProbe(new Probe(false, false, 0, false, -1, false, false, false, false));
 
     private ChunkRoleProbe() {
     }
@@ -231,7 +212,6 @@ public final class ChunkRoleProbe {
             : getStableTerrainProbe(dimInfo, dim, chunkX, chunkZ);
     }
 
-    /** True when a tree-safety answer is already published for this chunk. */
     public static boolean hasTreeSafetyProbe(IDimensionInfo dimInfo,
                                              ResourceKey<Level> dim,
                                              int chunkX,
@@ -244,63 +224,6 @@ public final class ChunkRoleProbe {
         }
         ConcurrentHashMap<ChunkCoord, Probe> providerCache = TERRAIN_CACHE.get(dimInfo);
         return providerCache != null && providerCache.containsKey(new ChunkCoord(dim, chunkX, chunkZ));
-    }
-
-    public static CompletableFuture<LostChunkCharacteristics> requestCharacteristicsAsync(
-        IDimensionInfo dimInfo, ResourceKey<Level> dim, int chunkX, int chunkZ) {
-        if (dimInfo == null || dim == null) {
-            return CompletableFuture.completedFuture(null);
-        }
-        ChunkCoord coord = new ChunkCoord(dim, chunkX, chunkZ);
-        LostChunkCharacteristics cached = peekCharacteristics(coord);
-        if (cached != null) {
-            return CompletableFuture.completedFuture(cached);
-        }
-
-        ConcurrentHashMap<ChunkCoord, CompletableFuture<LostChunkCharacteristics>> flights =
-            CHARACTERISTICS_FLIGHTS.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>());
-        CompletableFuture<LostChunkCharacteristics> created = new CompletableFuture<>();
-        CompletableFuture<LostChunkCharacteristics> existing = flights.putIfAbsent(coord, created);
-        if (existing != null) {
-            return existing;
-        }
-
-        long lifecycle = STABLE_LIFECYCLE.get();
-        CHARACTERISTICS_PREWARM_SUBMITTED.incrementAndGet();
-        try {
-            CHARACTERISTICS_PREWARM_EXECUTOR.execute(() -> {
-                try {
-                    if (lifecycle != STABLE_LIFECYCLE.get()) {
-                        created.cancel(false);
-                        return;
-                    }
-
-                    LostChunkCharacteristics resolved = BuildingInfo.getChunkCharacteristics(coord, dimInfo);
-                    if (resolved != null && lifecycle == STABLE_LIFECYCLE.get()) {
-                        rememberCharacteristics(coord, resolved);
-                        created.complete(resolved);
-                    } else {
-                        created.complete(null);
-                    }
-                    CHARACTERISTICS_PREWARM_COMPLETED.incrementAndGet();
-                } catch (Throwable failure) {
-                    created.completeExceptionally(failure);
-                } finally {
-                    flights.remove(coord, created);
-                    if (flights.isEmpty()) {
-                        CHARACTERISTICS_FLIGHTS.remove(dimInfo, flights);
-                    }
-                }
-            });
-        } catch (RejectedExecutionException rejected) {
-            CHARACTERISTICS_PREWARM_REJECTED.incrementAndGet();
-            flights.remove(coord, created);
-            if (flights.isEmpty()) {
-                CHARACTERISTICS_FLIGHTS.remove(dimInfo, flights);
-            }
-            created.completeExceptionally(rejected);
-        }
-        return created;
     }
 
     public static boolean isCity(IDimensionInfo dimInfo, ResourceKey<Level> dim, int chunkX, int chunkZ) {
@@ -324,45 +247,6 @@ public final class ChunkRoleProbe {
         return new RoleGrid(dim, centerX, centerZ, clampedRadius, probes);
     }
 
-    public static RoleGrid getInfrastructureGrid(IDimensionInfo dimInfo,
-                                                 ResourceKey<Level> dim,
-                                                 int centerX,
-                                                 int centerZ,
-                                                 int radius) {
-        int clampedRadius = Math.max(0, Math.min(16, radius));
-        int diameter = clampedRadius * 2 + 1;
-        Probe[] probes = new Probe[diameter * diameter];
-        int index = 0;
-        for (int dz = -clampedRadius; dz <= clampedRadius; dz++) {
-            for (int dx = -clampedRadius; dx <= clampedRadius; dx++) {
-                int chunkX = centerX + dx;
-                int chunkZ = centerZ + dz;
-                Probe probe = get(dimInfo, dim, chunkX, chunkZ);
-                probes[index++] = probe.isCity()
-                    ? probe
-                    : getHighwayAware(dimInfo, dim, chunkX, chunkZ);
-            }
-        }
-        return new RoleGrid(dim, centerX, centerZ, clampedRadius, probes);
-    }
-
-    public static RoleGrid getStableTerrainGrid(IDimensionInfo dimInfo,
-                                                ResourceKey<Level> dim,
-                                                int centerX,
-                                                int centerZ,
-                                                int radius) {
-        int clampedRadius = Math.max(0, Math.min(16, radius));
-        int diameter = clampedRadius * 2 + 1;
-        Probe[] probes = new Probe[diameter * diameter];
-        int index = 0;
-        for (int dz = -clampedRadius; dz <= clampedRadius; dz++) {
-            for (int dx = -clampedRadius; dx <= clampedRadius; dx++) {
-                probes[index++] = getStableTerrainProbe(dimInfo, dim, centerX + dx, centerZ + dz);
-            }
-        }
-        return new RoleGrid(dim, centerX, centerZ, clampedRadius, probes);
-    }
-
     public static Probe getStableTerrainProbe(IDimensionInfo dimInfo,
                                               ResourceKey<Level> dim,
                                               int chunkX,
@@ -371,21 +255,28 @@ public final class ChunkRoleProbe {
             return EMPTY_PROBE;
         }
         ChunkCoord coord = new ChunkCoord(dim, chunkX, chunkZ);
-        ConcurrentHashMap<ChunkCoord, Probe> providerCache =
-            TERRAIN_CACHE.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>());
+        ConcurrentHashMap<ChunkCoord, Probe> providerCache = TERRAIN_CACHE.get(dimInfo);
+        if (providerCache == null) {
+            providerCache = TERRAIN_CACHE.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>());
+        }
         Probe cached = providerCache.get(coord);
         if (cached != null) {
             return cached;
         }
-        ConcurrentHashMap<ChunkCoord, CompletableFuture<Probe>> flights =
+        ConcurrentHashMap<ChunkCoord, ClaimableFuture<Probe>> flights =
             STABLE_FLIGHTS.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>());
-        CompletableFuture<Probe> created = new CompletableFuture<>();
-        CompletableFuture<Probe> existing = flights.putIfAbsent(coord, created);
-        if (existing != null) {
+        ClaimableFuture<Probe> created = new ClaimableFuture<>();
+        ClaimableFuture<Probe> existing = flights.putIfAbsent(coord, created);
+        ClaimableFuture<Probe> flight = existing == null ? created : existing;
+        if (!flight.tryClaim()) {
             try {
-                Probe ready = existing.getNow(null);
+                Probe ready = flight.getNow(null);
                 if (ready != null) {
                     return ready;
+                }
+                cached = providerCache.get(coord);
+                if (cached != null) {
+                    return cached;
                 }
                 STABLE_CONTENTION_FALLBACKS.incrementAndGet();
                 Probe fallback = computeStableTerrainProbe(dimInfo, coord);
@@ -406,21 +297,26 @@ public final class ChunkRoleProbe {
                 }
             }
         }
-        Probe resolved = computeStableTerrainProbe(dimInfo, coord);
         try {
+            cached = providerCache.get(coord);
+            if (cached != null) {
+                flight.complete(cached);
+                return cached;
+            }
+            Probe resolved = computeStableTerrainProbe(dimInfo, coord);
             if (resolved == null) {
-                created.complete(EMPTY_PROBE);
+                flight.complete(EMPTY_PROBE);
                 return EMPTY_PROBE;
             }
             Probe previous = providerCache.putIfAbsent(coord, resolved);
             Probe result = previous != null ? previous : resolved;
-            created.complete(result);
+            flight.complete(result);
             return result;
+        } catch (RuntimeException | Error failure) {
+            flight.completeExceptionally(failure);
+            throw failure;
         } finally {
-            flights.remove(coord, created);
-            if (flights.isEmpty()) {
-                STABLE_FLIGHTS.remove(dimInfo, flights);
-            }
+            flights.remove(coord, flight);
         }
     }
 
@@ -436,33 +332,42 @@ public final class ChunkRoleProbe {
         if (dimInfo == null || dim == null) {
             return CompletableFuture.completedFuture(EMPTY_PROBE);
         }
+        long lifecycle = STABLE_LIFECYCLE.get();
         ChunkCoord coord = new ChunkCoord(dim, chunkX, chunkZ);
-        ConcurrentHashMap<ChunkCoord, Probe> providerCache = TERRAIN_CACHE.get(dimInfo);
-        Probe cached = providerCache == null ? null : providerCache.get(coord);
+        ConcurrentHashMap<ChunkCoord, Probe> providerCache =
+            TERRAIN_CACHE.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>());
+        Probe cached = providerCache.get(coord);
         if (cached != null) {
             return CompletableFuture.completedFuture(cached);
         }
-        ConcurrentHashMap<ChunkCoord, CompletableFuture<Probe>> flights =
+        ConcurrentHashMap<ChunkCoord, ClaimableFuture<Probe>> flights =
             STABLE_FLIGHTS.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>());
-        CompletableFuture<Probe> created = new CompletableFuture<>();
-        CompletableFuture<Probe> existing = flights.putIfAbsent(coord, created);
+        ClaimableFuture<Probe> created = new ClaimableFuture<>();
+        ClaimableFuture<Probe> existing = flights.putIfAbsent(coord, created);
         if (existing != null) {
             return existing;
         }
-        long lifecycle = STABLE_LIFECYCLE.get();
         STABLE_PREWARM_SUBMITTED.incrementAndGet();
         try {
             STABLE_PREWARM_EXECUTOR.execute(() -> {
+                if (!created.tryClaim()) {
+                    if (created.isDone()) {
+                        flights.remove(coord, created);
+                    }
+                    return;
+                }
                 try {
                     if (lifecycle != STABLE_LIFECYCLE.get()) {
                         created.cancel(false);
                         return;
                     }
-                    Probe resolved = computeStableTerrainProbe(dimInfo, coord);
+                    Probe resolved = providerCache.get(coord);
+                    if (resolved == null) {
+                        resolved = computeStableTerrainProbe(dimInfo, coord);
+                    }
                     if (resolved != null && lifecycle == STABLE_LIFECYCLE.get()) {
-                        TERRAIN_CACHE.computeIfAbsent(dimInfo, ignored -> new ConcurrentHashMap<>())
-                            .putIfAbsent(coord, resolved);
-                        created.complete(resolved);
+                        Probe previous = providerCache.putIfAbsent(coord, resolved);
+                        created.complete(previous == null ? resolved : previous);
                     } else {
                         created.complete(EMPTY_PROBE);
                     }
@@ -471,29 +376,29 @@ public final class ChunkRoleProbe {
                     created.completeExceptionally(failure);
                 } finally {
                     flights.remove(coord, created);
-                    if (flights.isEmpty()) {
-                        STABLE_FLIGHTS.remove(dimInfo, flights);
-                    }
                 }
             });
         } catch (RejectedExecutionException rejected) {
             STABLE_PREWARM_REJECTED.incrementAndGet();
-            flights.remove(coord, created);
-            if (flights.isEmpty()) {
-                STABLE_FLIGHTS.remove(dimInfo, flights);
+            if (created.tryClaim()) {
+                flights.remove(coord, created);
+                created.completeExceptionally(rejected);
+            } else if (created.isDone()) {
+                flights.remove(coord, created);
             }
-            created.completeExceptionally(rejected);
         }
         return created;
     }
 
-    /** Return a previously resolved terrain probe without doing Lost Cities work. */
     public static Probe peekStableTerrainProbe(IDimensionInfo dimInfo,
                                                ResourceKey<Level> dim,
                                                int chunkX,
                                                int chunkZ) {
         if (dimInfo == null || dim == null) {
             return null;
+        }
+        if (org.admany.lc2h.worldgen.Determinism.ON) {
+            return getStableTerrainProbe(dimInfo, dim, chunkX, chunkZ);
         }
         ConcurrentHashMap<ChunkCoord, Probe> providerCache = TERRAIN_CACHE.get(dimInfo);
         if (providerCache == null) {
@@ -512,12 +417,6 @@ public final class ChunkRoleProbe {
 
     public static boolean hasRailway(IDimensionInfo dimInfo, ResourceKey<Level> dim, int chunkX, int chunkZ) {
         return getRouteAware(dimInfo, dim, chunkX, chunkZ).hasRailway();
-    }
-
-    /** Returns the route-complete role used by tree-safety decisions. */
-    public static Probe getRouteAwareProbe(IDimensionInfo dimInfo, ResourceKey<Level> dim,
-                                           int chunkX, int chunkZ) {
-        return getRouteAware(dimInfo, dim, chunkX, chunkZ);
     }
 
     public static RailSafetySummary summarizeRailSafety(IDimensionInfo dimInfo, ResourceKey<Level> dim,
@@ -618,7 +517,7 @@ public final class ChunkRoleProbe {
     }
 
     private static Entry entryFromSnapshot(BuildingInfoSnapshotStore.Snapshot snapshot) {
-        Probe probe = new Probe(
+        Probe probe = internProbe(new Probe(
             snapshot.isCity(),
             snapshot.couldHaveBuilding(),
             snapshot.cityLevel(),
@@ -628,49 +527,8 @@ public final class ChunkRoleProbe {
             false,
             false,
             snapshot.buildingTypeKnown()
-        );
+        ));
         return new Entry(probe, snapshot.characteristics(), snapshot.timestampMs(), false, false);
-    }
-
-    private static Probe getHighwayAware(IDimensionInfo dimInfo, ResourceKey<Level> dim,
-                                         int chunkX, int chunkZ) {
-        if (dimInfo == null || dim == null) {
-            return EMPTY_PROBE;
-        }
-        long now = System.currentTimeMillis();
-        ChunkCoord coord = new ChunkCoord(dim, chunkX, chunkZ);
-        Entry cached = CACHE.get(coord);
-        if (cached != null && isFresh(cached, now) && cached.highwayKnown()) {
-            return cached.probe();
-        }
-
-        Probe base = get(dimInfo, dim, chunkX, chunkZ);
-        cached = CACHE.get(coord);
-        LostCityProfile profile = null;
-        try {
-            profile = dimInfo.getProfile();
-        } catch (Exception ignored) {
-        }
-        boolean hasHighway = false;
-        int highwayLevel = -1;
-        boolean highwayTunnel = false;
-        try {
-            if (profile != null) {
-                highwayLevel = highwayLevel(dimInfo, profile, coord);
-                hasHighway = highwayLevel >= 0;
-                highwayTunnel = hasHighway && isHighwayTunnel(dimInfo, coord, profile,
-                    base.isCity(), base.cityLevel(), highwayLevel);
-            }
-        } catch (Exception ignored) {
-        }
-        Probe upgraded = new Probe(base.isCity(), base.couldHaveBuilding(), base.cityLevel(),
-            hasHighway, highwayLevel, highwayTunnel, base.hasRailway(), base.hasSurfaceRailway(),
-            base.buildingTypeKnown());
-        CACHE.put(coord, new Entry(upgraded,
-            cached == null ? null : cached.characteristics(), now, true,
-            cached != null && cached.routeKnown()));
-        maybePrune(now);
-        return upgraded;
     }
 
     private static Probe getRouteAware(IDimensionInfo dimInfo, ResourceKey<Level> dim, int chunkX, int chunkZ) {
@@ -748,8 +606,8 @@ public final class ChunkRoleProbe {
         } catch (Exception ignored) {
         }
 
-        Probe probe = new Probe(isCity, couldHaveBuilding, cityLevel, hasHighway,
-            highwayLevel, highwayTunnel, hasRailway, hasSurfaceRailway, buildingTypeKnown);
+        Probe probe = internProbe(new Probe(isCity, couldHaveBuilding, cityLevel, hasHighway,
+            highwayLevel, highwayTunnel, hasRailway, hasSurfaceRailway, buildingTypeKnown));
         return new Entry(probe, characteristics, now, true, true);
     }
 
@@ -762,7 +620,7 @@ public final class ChunkRoleProbe {
 
             boolean isCity = !BuildingInfo.isVoidChunk(coord, dimInfo);
             if (isCity) {
-                isCity = City.getCityFactor(coord, dimInfo, profile) > profile.CITY_THRESHOLD;
+                isCity = TerrainCityPredicate.test(coord, dimInfo, profile);
             }
 
             int cityLevel = isCity ? stableCityLevel(dimInfo, profile, coord) : 0;
@@ -770,11 +628,20 @@ public final class ChunkRoleProbe {
             boolean hasHighway = highwayLevel >= 0;
             boolean highwayTunnel = hasHighway && isHighwayTunnel(dimInfo, coord, profile,
                 isCity, cityLevel, highwayLevel);
-            return new Probe(isCity, false, cityLevel, hasHighway, highwayLevel,
-                highwayTunnel, false, false, false);
+            return internProbe(new Probe(isCity, false, cityLevel, hasHighway, highwayLevel,
+                highwayTunnel, false, false, false));
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static Probe internProbe(Probe probe) {
+        Probe existing = INTERNED_PROBES.get(probe);
+        if (existing != null || INTERNED_PROBES.size() >= MAX_INTERNED_PROBES) {
+            return existing == null ? probe : existing;
+        }
+        existing = INTERNED_PROBES.putIfAbsent(probe, probe);
+        return existing == null ? probe : existing;
     }
 
     private static int stableCityLevel(IDimensionInfo dimInfo,
@@ -845,11 +712,9 @@ public final class ChunkRoleProbe {
     }
 
     private static void maybePrune(long now) {
-        int local = OP_COUNTER.incrementAndGet();
-        if (local < PRUNE_EVERY) {
+        if (!PRUNE_GATE.tryAcquire(now)) {
             return;
         }
-        OP_COUNTER.set(0);
         for (Map.Entry<ChunkCoord, Entry> entry : CACHE.entrySet()) {
             Entry value = entry.getValue();
             if (value != null && !isFresh(value, now)) {

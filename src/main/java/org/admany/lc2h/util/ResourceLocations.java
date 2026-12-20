@@ -3,7 +3,6 @@ package org.admany.lc2h.util;
 import net.minecraft.resources.ResourceLocation;
 
 public final class ResourceLocations {
-
     private ResourceLocations() {
     }
 
@@ -19,11 +18,6 @@ public final class ResourceLocations {
         return location;
     }
 
-    /**
-     * Parses a resource id without linking against the newer tryParse method.
-     * The single argument constructor is present in the 1.20.1 runtime and
-     * keeps the omni jar compatible with the older Forge mappings too.
-     */
     public static ResourceLocation tryParse(String id) {
         if (id == null || id.isBlank()) {
             return null;

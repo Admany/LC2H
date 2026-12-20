@@ -10,7 +10,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class MultiChunkCacheAccess {
-
     private static final AtomicReference<Object> CACHE = new AtomicReference<>();
     private static final AtomicBoolean LOOKUP_DONE = new AtomicBoolean(false);
     private static final AtomicReference<Method> GET_METHOD = new AtomicReference<>();

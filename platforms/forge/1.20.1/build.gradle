@@ -283,6 +283,7 @@ if (lc2hIntegrationModsDir != null && lc2hIntegrationModsDir.toString().trim()) 
 }
 
 repositories {
+    maven { url = 'https://api.modrinth.com/maven' }
     // Put repositories for dependencies here
     // ForgeGradle automatically adds the Forge maven and Maven Central for you
     maven {
@@ -321,6 +322,7 @@ if (!lostCitiesJar.isFile()) {
 
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    compileOnly('maven.modrinth:distanthorizons:6UnEfsRQ') { transitive = false }
 
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 
@@ -365,6 +367,7 @@ tasks.named('processResources', ProcessResources).configure {
 
 // Manifest for thin jar
 tasks.named('jar', Jar).configure {
+    from('../../../LICENSE')
     // Gradle 8+ requires an explicit strategy when duplicate entries occur.
     // The refmap can be produced by both the annotation processor and our dev copy task.
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -442,12 +445,18 @@ tasks.register('lc2hCopyRefmap', Copy) {
 tasks.named('processResources').configure {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     dependsOn tasks.named('lc2hCopyRefmap')
+    def lc2hKernel = file('../../../native/lc2h-kernels/target/release/lc2h_kernels.dll')
+    if (lc2hKernel.exists()) {
+        from(lc2hKernel) { into 'natives/windows-x86_64' }
+    }
 }
 
 // Mixin configuration
 mixin {
     add sourceSets.main, "mixins.lc2h.refmap.json"
     config "mixins.lc2h.json"
+    config "mixins.lc2h.chunkdriver.json"
+    config "mixins.lc2h.lostcities.json"
     debug.export = true
 }
 
@@ -512,6 +521,10 @@ tasks.register('lc2hVerifyProductionMixins') {
         }
         if (!text.contains('"refmap": "mixins.lc2h.refmap.json"')) {
             throw new GradleException('Production mixin config does not declare mixins.lc2h.refmap.json')
+        }
+        def chunkDriverConfig = file("$buildDir/resources/main/mixins.lc2h.chunkdriver.json")
+        if (!chunkDriverConfig.exists() || !chunkDriverConfig.getText('UTF-8').contains('MixinChunkDriverSectionCache')) {
+            throw new GradleException('Missing LC2H-owned ChunkDriver read mixin config')
         }
         def refmap = file("$buildDir/resources/main/mixins.lc2h.refmap.json")
         if (!refmap.exists() || refmap.length() < 100) {

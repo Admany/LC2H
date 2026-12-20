@@ -21,7 +21,6 @@ import java.util.Locale;
 import javax.imageio.ImageIO;
 
 public final class ShiftFieldDebug {
-
     private static final DateTimeFormatter STAMP =
         DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 

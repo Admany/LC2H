@@ -14,12 +14,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Prevent post-todo lighting work from loading chunks on worldgen workers. */
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public class MixinLostCityTerrainFeaturePostTodoSafety {
-
     @Inject(
-        method = "lambda$updateNeeded$22",
+        method = {"lambda$updateNeeded$22", "lambda$updateNeeded$23"},
         at = @At("HEAD"),
         cancellable = true,
         require = 0,
@@ -48,16 +46,13 @@ public class MixinLostCityTerrainFeaturePostTodoSafety {
             if (world instanceof ServerLevel serverLevel) {
                 MinecraftServer server = serverLevel.getServer();
                 Thread owner = server == null ? null : server.getRunningThread();
-                // Keep direct server-thread updates; workers must not load a
-                // second chunk through ServerChunkCache.
+
                 if (owner == null || Thread.currentThread() != owner) {
                     LostCityPostTodoSafety.skippedAsyncServerLevel();
                     ci.cancel();
                 }
             }
         } catch (Throwable ignored) {
-            // Leave unknown implementations unchanged.
         }
     }
-
 }

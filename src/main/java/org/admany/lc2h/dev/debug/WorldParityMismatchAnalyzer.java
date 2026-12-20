@@ -1,7 +1,6 @@
 package org.admany.lc2h.dev.debug;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.resources.ResourceLocation;
 import org.admany.lc2h.worldgen.apply.ShadowMutationTraceRegistry;
 import org.admany.lc2h.util.ResourceLocations;
 
@@ -24,11 +23,6 @@ final class WorldParityMismatchAnalyzer {
         "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log", "minecraft:jungle_log",
         "minecraft:acacia_log", "minecraft:dark_oak_log", "minecraft:mangrove_log", "minecraft:cherry_log",
         "minecraft:crimson_stem", "minecraft:warped_stem", "minecraft:mushroom_stem"
-    );
-    private static final Set<String> VINE_IDS = Set.of(
-        "minecraft:vine", "minecraft:cave_vines", "minecraft:cave_vines_plant",
-        "minecraft:weeping_vines", "minecraft:weeping_vines_plant",
-        "minecraft:twisting_vines", "minecraft:twisting_vines_plant"
     );
     private static final Set<String> ROOT_IDS = Set.of(
         "minecraft:hanging_roots", "minecraft:mangrove_roots", "minecraft:muddy_mangrove_roots",
@@ -473,10 +467,7 @@ final class WorldParityMismatchAnalyzer {
         if (value == null || value.isBlank()) {
             return false;
         }
-        // Block ids are normalized to lower-case by extractBlockId().  This
-        // method sits inside the per-mismatch neighbour scan, so allocating
-        // lowercase/replaced copies for every marker turns large parity
-        // reports into minutes of CPU-only work.
+
         int start = value.startsWith("minecraft:") ? "minecraft:".length() : 0;
         int valueLength = value.length();
         int tokenLength = token.length();
@@ -553,7 +544,6 @@ final class WorldParityMismatchAnalyzer {
                           String rejectReason,
                           String retryReason,
                           String firstObservedTime) {
-
         String localKey() {
             return localX + "," + y + "," + localZ;
         }

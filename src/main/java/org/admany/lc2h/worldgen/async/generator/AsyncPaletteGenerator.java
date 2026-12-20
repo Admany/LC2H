@@ -5,7 +5,6 @@ import mcjty.lostcities.worldgen.IDimensionInfo;
 import org.admany.lc2h.LC2H;
 import org.admany.lc2h.util.cache.CacheTtl;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
 import org.admany.quantified.core.common.util.TaskScheduler;
 
 import java.util.Objects;
@@ -14,7 +13,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class AsyncPaletteGenerator {
-
     private static final ConcurrentHashMap<ChunkCoord, Long> COMPUTATION_CACHE = new ConcurrentHashMap<>();
     private static final long COMPUTATION_CACHE_TTL_MS = Math.max(30_000L,
         Long.getLong("lc2h.palette.cacheTtlMs", TimeUnit.MINUTES.toMillis(20)));
@@ -24,8 +22,6 @@ public final class AsyncPaletteGenerator {
         Integer.getInteger("lc2h.palette.cachePruneEvery", 128));
     private static final AtomicInteger COMPUTATION_CACHE_PRUNE_COUNTER = new AtomicInteger(0);
 
-    public static final ConcurrentHashMap<ChunkCoord, float[]> GPU_DATA_CACHE = new ConcurrentHashMap<>();
-
     private AsyncPaletteGenerator() {
     }
 
@@ -33,11 +29,6 @@ public final class AsyncPaletteGenerator {
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(coord, "coord");
 
-        if (GPUMemoryManager.getGPUData(coord, GPU_DATA_CACHE) != null) {
-            GPUMemoryManager.markAsHot(coord);
-            TaskScheduler.recordExternalGpuTask();
-            return;
-        }
         if (!AsyncChunkWarmup.shouldAcceptPreschedule()) {
             return;
         }
@@ -49,10 +40,6 @@ public final class AsyncPaletteGenerator {
         maybePrune(now);
 
         boolean debugLogging = AsyncChunkWarmup.isWarmupDebugLoggingEnabled();
-
-        if (AsyncChunkWarmup.deferChunkPrescheduleToGpu(provider, coord, "palette")) {
-            return;
-        }
 
         if (debugLogging) {
             LC2H.LOGGER.debug("Starting preSchedule for {}", coord);
@@ -170,7 +157,6 @@ public final class AsyncPaletteGenerator {
             } else {
                 return getTerrainPaletteFromProfile(profile, coord, x, z);
             }
-
         } catch (Throwable t) {
             return null;
         }
@@ -200,7 +186,6 @@ public final class AsyncPaletteGenerator {
                     return (String) palette;
                 }
             } catch (NoSuchFieldException ignored) {}
-
         } catch (Throwable t) {
         }
         return null;
@@ -230,7 +215,6 @@ public final class AsyncPaletteGenerator {
                     return (String) palette;
                 }
             } catch (NoSuchMethodException ignored) {}
-
         } catch (Throwable t) {
         }
         return null;
@@ -253,7 +237,6 @@ public final class AsyncPaletteGenerator {
                     return (String) palette;
                 }
             } catch (NoSuchFieldException ignored) {}
-
         } catch (Throwable t) {
         }
         return null;
@@ -276,7 +259,6 @@ public final class AsyncPaletteGenerator {
                     return (String) palette;
                 }
             } catch (NoSuchFieldException ignored) {}
-
         } catch (Throwable t) {
         }
         return null;

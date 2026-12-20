@@ -14,13 +14,11 @@ import java.util.function.Predicate;
 
 @Mixin(value = ForgeEventHandlers.class, remap = false)
 public abstract class MixinForgeEventHandlersSpawnPartsFix {
-
     @Shadow
     private boolean isValidStandingPosition(Level world, BlockPos pos) {
         throw new IllegalStateException("Shadowed");
     }
 
-    /** Evaluates spawn suitability at the real Y level instead of a fixed 128. */
     @Overwrite
     private BlockPos findSafeSpawnPointAtColumn(Level world, IDimensionInfo provider, Predicate<BlockPos> isSuitable, int x, int z) {
         ChunkCoord coord = new ChunkCoord(provider.getType(), x >> 4, z >> 4);

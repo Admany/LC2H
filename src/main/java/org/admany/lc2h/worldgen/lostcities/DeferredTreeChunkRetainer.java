@@ -4,14 +4,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.Level;
 import org.admany.lc2h.LC2H;
 import org.admany.lc2h.util.server.ServerRescheduler;
 import org.admany.lc2h.worldgen.scope.WorldGenScope;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;

@@ -11,14 +11,13 @@ import org.admany.lc2h.config.ConfigManager;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class TreeCapturePolicy {
-
     private static final LongAdder CHECKS = new LongAdder();
     private static final LongAdder PASSED = new LongAdder();
     private static final LongAdder REJECTED_UNSAFE_ROOT = new LongAdder();
     private static final LongAdder REJECTED_UNDERGROUND_RAIL_ROOT = new LongAdder();
     private static final LongAdder CAPTURED_BOUNDARY = new LongAdder();
     private static final LongAdder TOTAL_TIME_NS = new LongAdder();
-    /* The pre-feature check only protects trees that reach an LC seam. */
+
     private static final int DEFAULT_TREE_FOOTPRINT_RADIUS_BLOCKS = Math.max(4,
         Math.min(16, Integer.getInteger("lc2h.treeSafety.defaultFootprintBlocks", 8)));
 
@@ -35,15 +34,10 @@ public final class TreeCapturePolicy {
         return decideAt(level, origin) == Decision.CAPTURE;
     }
 
-    public static boolean shouldRejectAt(ServerLevel level, BlockPos origin) {
-        return decideAt(level, origin) == Decision.REJECT;
-    }
-
     public static Decision decideAt(ServerLevel level, BlockPos origin) {
         return decideAt(level, origin, 0);
     }
 
-    /** Decide whether a tree needs seam capture before its feature runs. */
     public static Decision decideAt(ServerLevel level, BlockPos origin, int minimumCaptureRadiusBlocks) {
         long startedNs = System.nanoTime();
         try {
@@ -92,7 +86,6 @@ public final class TreeCapturePolicy {
             return Decision.REJECT;
         }
 
-        // Capture only when the estimated footprint reaches an LC-owned chunk.
         int footprintRadius = minimumCaptureRadiusBlocks > 0
             ? Math.min(64, minimumCaptureRadiusBlocks)
             : DEFAULT_TREE_FOOTPRINT_RADIUS_BLOCKS;
@@ -165,10 +158,8 @@ public final class TreeCapturePolicy {
         return false;
     }
 
-    /** Apply the live giant-tree seam multiplier to a real/estimated feature footprint. */
     public static int scaledRadius(int radiusBlocks) {
         double multiplier = Math.max(0.5D, Math.min(3.0D, ConfigManager.TREE_SEAM_RADIUS_MULTIPLIER));
         return Math.max(4, Math.min(64, (int) Math.ceil(Math.max(1, radiusBlocks) * multiplier)));
     }
-
 }

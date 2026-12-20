@@ -23,7 +23,6 @@ import java.util.WeakHashMap;
 
 @Mixin(StructureStart.class)
 public class MixinStructureStartCityUndergroundGuard {
-    /** Cache one decision for the whole start; weak keys follow Minecraft's lifetime. */
     private static final Map<StructureStart, CityStructureProtection.StructureDecision> LC2H_DECISIONS =
         Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -60,13 +59,7 @@ public class MixinStructureStartCityUndergroundGuard {
                     dimInfo.getType(),
                     start.getBoundingBox(),
                     ConfigManager.CITY_STRUCTURE_REJECTION_BUFFER_CHUNKS);
-                /*
-                 * Keep an unresolved result for the whole start.  Rechecking
-                 * each touched chunk can change unknown into reject halfway
-                 * through placement, leaving a multichunk structure cut off.
-                 * Allowing one unresolved start is preferable to writing a
-                 * partial structure and is consistent for every chunk.
-                 */
+
                 LC2H_DECISIONS.put(start, decision);
             }
         }
@@ -74,5 +67,4 @@ public class MixinStructureStartCityUndergroundGuard {
             ci.cancel();
         }
     }
-
 }

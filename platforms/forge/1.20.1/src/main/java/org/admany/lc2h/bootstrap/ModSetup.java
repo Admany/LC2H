@@ -11,7 +11,6 @@ import org.admany.lc2h.compat.GeneralCompat;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID, bus = Mod.EventBusSubscriber.Bus.MOD)
 public class ModSetup {
-
     @SubscribeEvent
     public static void commonSetup(FMLCommonSetupEvent event) {
         LC2H.LOGGER.info("Setting up LC2H core systems");

@@ -23,7 +23,6 @@ import java.util.concurrent.ConcurrentMap;
 
 @Mixin(value = Railway.class, remap = false)
 public abstract class MixinRailway {
-
     private static final ConcurrentMap<ChunkCoord, Railway.RailChunkInfo> LC2H_RAIL_INFO = new ConcurrentHashMap<>();
     @Unique
     private static final Object LC2H_RAIL_COMPUTE_LOCK = new Object();
@@ -33,7 +32,6 @@ public abstract class MixinRailway {
     @Shadow
     private static Railway.RailChunkInfo getRailChunkTypeInternal(ChunkCoord key, IDimensionInfo provider) { return null; }
 
-    /** Uses a concurrent railway cache on the frequent building-placement path. */
     @Overwrite
     public static Railway.RailChunkInfo getRailChunkType(ChunkCoord coord, IDimensionInfo provider, LostCityProfile profile) {
         Railway.RailChunkInfo cached = LC2H_RAIL_INFO.get(coord);
@@ -41,11 +39,7 @@ public abstract class MixinRailway {
             LostCitiesCacheBudgetManager.recordAccess(LC2H_RAIL_BUDGET, coord);
             return cached;
         }
-        // Lost Cities normally builds the complete recursive rail graph and
-        // only then throws the result away when both rail features are off.
-        // That can touch thousands of heightmaps from one multibuilding check.
-        // NOTHING is the exact final result in this configuration, so publish
-        // it before entering the graph walker.
+
         if (!profile.RAILWAYS_ENABLED && !profile.RAILWAY_STATIONS_ENABLED) {
             Railway.RailChunkInfo previous = LC2H_RAIL_INFO.putIfAbsent(coord, Railway.RailChunkInfo.NOTHING);
             LostCitiesCacheBudgetManager.recordPut(
@@ -111,14 +105,12 @@ public abstract class MixinRailway {
         return FastMultiChunkPlanner.resolveRailCityRaw(coord, provider, profile);
     }
 
-    /** Clears the railway cache at the lifecycle boundary. */
     @Overwrite
     public static void cleanCache() {
         LC2H_RAIL_INFO.clear();
         LostCitiesCacheBudgetManager.clear(LC2H_RAIL_BUDGET);
     }
 
-    /** Publishes a railway result to the concurrent cache. */
     @Overwrite
     public static void removeRailChunkType(ChunkCoord coord) {
         Railway.RailChunkInfo prev = LC2H_RAIL_INFO.put(coord, Railway.RailChunkInfo.NOTHING);

@@ -7,7 +7,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
 public final class AdaptiveConcurrencyLimiter {
-
     public interface Token extends AutoCloseable {
         @Override
         void close();

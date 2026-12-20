@@ -8,7 +8,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Pseudo
 @Mixin(targets = "com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.ColumnRenderBufferBuilder", remap = false)
 public abstract class MixinDhRenderDataPointClamp {
-
     @Redirect(
         method = {"addRenderDataPointToBuilder", "addRenderDataPoint"},
         at = @At(

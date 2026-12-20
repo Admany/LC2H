@@ -1,5 +1,6 @@
 package org.admany.lc2h.mixin.lostcities.building;
 
+import org.admany.lc2h.util.runtime.BuildingFlightKey;
 import mcjty.lostcities.api.LostChunkCharacteristics;
 import mcjty.lostcities.api.MultiPos;
 import mcjty.lostcities.api.ILostCityBuilding;
@@ -48,7 +49,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import java.util.Random;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -57,7 +57,6 @@ import java.util.concurrent.locks.ReentrantLock;
 
 @Mixin(value = BuildingInfo.class, remap = false)
 public abstract class MixinBuildingInfo {
-
     private static final ConcurrentMap<String, Integer> LC2H_CITY_REGION_LEVEL_CACHE = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> LC2H_CITY_RAW_COMPUTE_FLAG = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static final ThreadLocal<Set<ChunkCoord>> LC2H_CHARACTERISTIC_OWNERS =
@@ -66,7 +65,7 @@ public abstract class MixinBuildingInfo {
     private static final boolean LC2H_EXACT_NATIVE_CHARACTERISTICS =
         Boolean.parseBoolean(System.getProperty("lc2h.concurrentBuildingInfo.exactCharacteristics", "false"));
     @Unique
-    private static final ThreadLocal<Set<NativeCharacteristicFlightKey>> LC2H_NATIVE_CHARACTERISTIC_OWNERS =
+    private static final ThreadLocal<Set<BuildingFlightKey>> LC2H_NATIVE_CHARACTERISTIC_OWNERS =
         ThreadLocal.withInitial(HashSet::new);
     @Unique
     private static final LostCitiesCacheBudgetManager.CacheGroup LC2H_CITY_INFO_BUDGET =
@@ -802,7 +801,6 @@ public abstract class MixinBuildingInfo {
         require = 0, expect = 0
     )
     private Holder<Biome> lc2h$useProviderBiomeFallback(LevelReader world, BlockPos pos) {
-        // Some builds compile the getBiome call against LevelReader instead of WorldGenLevel.
         try {
             return provider != null ? provider.getBiome(pos) : world.getBiome(pos);
         } catch (Throwable t) {
@@ -1006,7 +1004,7 @@ public abstract class MixinBuildingInfo {
         CompletableFuture<LostChunkCharacteristics> created = new CompletableFuture<>();
         CompletableFuture<LostChunkCharacteristics> existing =
             scope.nativeCharacteristicFlights.putIfAbsent(coord, created);
-        NativeCharacteristicFlightKey ownerKey = new NativeCharacteristicFlightKey(scope, coord);
+        BuildingFlightKey ownerKey = new BuildingFlightKey(scope, coord);
         if (existing != null) {
             if (LC2H_NATIVE_CHARACTERISTIC_OWNERS.get().contains(ownerKey)) {
                 return lc2h$nativeResolve(coord, provider);
@@ -1017,7 +1015,7 @@ public abstract class MixinBuildingInfo {
             return lc2h$nativeResolve(coord, provider);
         }
 
-        Set<NativeCharacteristicFlightKey> owners = LC2H_NATIVE_CHARACTERISTIC_OWNERS.get();
+        Set<BuildingFlightKey> owners = LC2H_NATIVE_CHARACTERISTIC_OWNERS.get();
         owners.add(ownerKey);
         try {
             LostChunkCharacteristics resolved = lc2h$nativeResolve(coord, provider);
@@ -1355,7 +1353,6 @@ public abstract class MixinBuildingInfo {
         ReentrantLock lock = scope.buildingLocks.computeIfAbsent(key, k -> new ReentrantLock());
         long lockWaitStartNs = System.nanoTime();
         if (!lock.tryLock()) {
-            // Never block a generation worker behind another coordinate build.
             BuildingInfo created = lc2h$create(key, provider);
             BuildingInfo published = scope.buildingInfo.putIfAbsent(key, created);
             return published == null ? created : published;
@@ -1545,7 +1542,4 @@ public abstract class MixinBuildingInfo {
             LC2H_HIGHWAY_BUDGET.defaultEntryBytes(), previous == null);
     }
 
-    @Unique
-    private record NativeCharacteristicFlightKey(BuildingInfoCacheScope scope, ChunkCoord coord) {
-    }
 }

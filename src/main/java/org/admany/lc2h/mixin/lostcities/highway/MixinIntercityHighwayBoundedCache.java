@@ -11,15 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-/**
- * Removes the global monitor from Lost Cities' intercity cache loaders.
- *
- * The upstream cache keeps its access ordered map protected by the original
- * monitor, but also invokes expensive hub and route planners while holding
- * that monitor. Independent planning cells therefore become serial. This
- * replacement retains the same map, bounds and hit/miss semantics while
- * confining expensive work behind a per key single flight lock.
- */
 @Pseudo
 @Mixin(targets = "mcjty.lostcities.worldgen.highway.IntercityHighwayPlanner$BoundedCache", remap = false)
 public abstract class MixinIntercityHighwayBoundedCache<K, V> {
@@ -39,11 +30,6 @@ public abstract class MixinIntercityHighwayBoundedCache<K, V> {
     @Unique
     private final ConcurrentHashMap<K, Object> lc2h$inFlightKeys = new ConcurrentHashMap<>();
 
-    /**
-     * @author LC2H
-     * @reason Compute independent intercity planner keys concurrently without
-     * holding Lost Cities' global access order monitor across planner work.
-     */
     @Overwrite
     public V computeIfAbsent(K key, Function<K, V> factory) {
         synchronized (this) {

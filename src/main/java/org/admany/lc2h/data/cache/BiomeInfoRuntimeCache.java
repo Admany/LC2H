@@ -16,12 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
 
-/**
- * World-scoped, bounded runtime cache for Lost Cities biome facts.
- *
- * <p>This intentionally stays outside the mixin package: transformed target
- * classes may directly call it without making Mixin load its helper classes.</p>
- */
 public final class BiomeInfoRuntimeCache {
     private static final int MAX_ENTRIES = Math.max(4_096,
         Integer.getInteger("lc2h.biome.scopedCache", 32_768));
@@ -86,12 +80,6 @@ public final class BiomeInfoRuntimeCache {
             return new PlannerBiome(createAtHeight(provider, coord, y), true);
         }
 
-        /* City and shift planners ask for thousands of biome facts before the
-         * corresponding chunks exist. Calling provider.getHeightmap here opens
-         * a complete NoiseChunk density graph per cold coordinate and makes all
-         * worldgen workers compete with the chunk the server is waiting for.
-         * Ground level is a deterministic surface-biome approximation. Keep it
-         * transient so an exact resident height can replace it later. */
         int fallbackY = provider.getProfile() == null ? 64 : provider.getProfile().GROUNDLEVEL;
         PLANNER_GROUND_FALLBACKS.increment();
         return new PlannerBiome(createAtHeight(provider, coord, fallbackY), false);

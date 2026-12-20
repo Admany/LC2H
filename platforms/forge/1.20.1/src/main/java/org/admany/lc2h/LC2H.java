@@ -17,7 +17,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import org.admany.lc2h.compat.C2MECompat;
-import org.admany.lc2h.world.cleanup.VineClusterCleaner;
+import org.admany.lc2h.worldgen.cleanup.VineClusterCleaner;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
 import org.admany.lc2h.worldgen.lostcities.LostCityProfileOverrideManager;
 import org.admany.lc2h.worldgen.terrain.IntercityHighwayIndex;
@@ -52,12 +52,10 @@ import org.admany.lc2h.worldgen.async.planner.AsyncMultiChunkPlanner;
 import org.admany.lc2h.worldgen.async.planner.PlannerBatchQueue;
 import org.admany.lc2h.worldgen.async.planner.PlannerTaskKind;
 import org.admany.lc2h.worldgen.apply.MainThreadChunkApplier;
-import org.admany.lc2h.tweaks.TweaksActorSystem;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
+import org.admany.lc2h.concurrency.pipeline.TweaksActorSystem;
 import org.admany.lc2h.dev.diagnostics.ViewCullingStats;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
+import org.admany.lc2h.util.runtime.Lc2hRuntimeModes;
 import org.admany.quantified.api.QuantifiedAPI;
-import org.admany.quantified.api.compute.GpuBackendPreference;
 import org.admany.quantified.core.common.cache.CacheManager;
 import org.admany.quantified.core.common.async.task.ModPriorityManager;
 import org.admany.quantified.core.common.util.TaskScheduler;
@@ -131,7 +129,6 @@ public class LC2H {
 
         C2MECompat.init();
 
-
         ConfigManager.initializeGlobals();
 
         preconfigureQuantifiedLogging();
@@ -142,8 +139,6 @@ public class LC2H {
         if (Lc2hRuntimeModes.baselineMode()) {
             LOGGER.warn("[LC2H] Baseline mode active. LC2H runtime is loaded for A/B parity export but gameplay mixins are disabled.");
         }
-
-
 
         if (FMLEnvironment.dist == Dist.CLIENT) {
             LC2HClient.init();
@@ -158,9 +153,7 @@ public class LC2H {
 
     private void registerWithQuantifiedApi() {
         try {
-            QuantifiedAPI.setGpuBackendPreference(MODID, GpuBackendPreference.VULKAN_PREFERRED);
             LOGGER.info("[LC2H] Connected to Quantified API V2");
-            LOGGER.debug("[LC2H] Set Quantified GPU backend preference to Vulkan-first");
             try {
                 ModPriorityManager.setMaxTasksForMod(MODID, 1_000_000L);
                 LOGGER.debug("[LC2H] Applied Quantified mod priority tuning");
@@ -171,7 +164,6 @@ public class LC2H {
             LOGGER.debug("[LC2H] Quantified API not present or failed to initialize: {}", t.getMessage());
         }
     }
-
 
     private void redirectQuantifiedJulLogging() {
         try {
@@ -339,10 +331,6 @@ public class LC2H {
     }
 
     public void onCommonSetup(FMLCommonSetupEvent event) {
-        // The mod constructor runs before third-party block registries are
-        // complete. Refresh registry-backed floating-vegetation defaults now
-        // so Immersive Weathering frost is written into the config when IW is
-        // actually present.
         ConfigManager.refreshFloatingVegetationDefaults();
         if (org.admany.lc2h.config.ConfigManager.ENABLE_DEBUG_LOGGING) {
             LOGGER.info("[LC2H] onCommonSetup called");
@@ -356,6 +344,7 @@ public class LC2H {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         org.admany.lc2h.worldgen.scope.WorldGenScope.refreshServer(event.getServer());
+        org.admany.lc2h.compat.DhRoughTerrainPreview.register(event.getServer());
         IntercityHighwayIndex.allowAsynchronousWarmups();
         LifecycleTortureTracker.onServerStarted(event.getServer());
         DiagnosticsReporter.logPerformanceSnapshot("server-started");
@@ -388,6 +377,16 @@ public class LC2H {
     public void onServerAboutToStart(ServerAboutToStartEvent event) {
         SHUTDOWN_FINALIZED.set(false);
         long lifecycleId = org.admany.lc2h.worldgen.scope.WorldGenScope.beginServer(event.getServer());
+        LostCityProfileOverrideManager.clearAllOverrides();
+        org.admany.lc2h.dev.diagnostics.CriticalMixinHookValidator.resetWatch();
+        try {
+            org.admany.lc2h.worldgen.lostcities.LostCityFeatureGuards.reset();
+            org.admany.lc2h.worldgen.lostcities.LostCityTerrainFeatureGuards.reset();
+            mcjty.lostcities.setup.Config.resetProfileCache();
+        } catch (Throwable failure) {
+            LOGGER.warn("[LC2H] Failed to reset generation state before loading levels", failure);
+        }
+        resetLostCitiesLifecycleCaches("before level load");
         LOGGER.debug("[LC2H] Worldgen scope lifecycle started during about-to-start: {}", lifecycleId);
     }
 
@@ -395,28 +394,11 @@ public class LC2H {
     public void onServerStarting(ServerStartingEvent event) {
         SHUTDOWN_FINALIZED.set(false);
         LifecycleTortureTracker.onServerStarting(event.getServer());
-        LostCityProfileOverrideManager.clearAllOverrides();
         initializeAsyncDelay(event.getServer());
         registerWithQuantifiedApi();
         refreshQuantifiedLogging();
-        // All Forge block registries are live by server start. Refresh once
-        // more so Immersive Weathering frost is present in the cleanup list
-        // even when its registry was late during common setup.
+
         ConfigManager.refreshFloatingVegetationDefaults();
-        org.admany.lc2h.dev.diagnostics.CriticalMixinHookValidator.resetWatch();
-        try {
-            org.admany.lc2h.worldgen.lostcities.LostCityFeatureGuards.reset();
-            org.admany.lc2h.worldgen.lostcities.LostCityTerrainFeatureGuards.reset();
-            LOGGER.debug("[LC2H] Reset Lost Cities generation guards at server start");
-        } catch (Throwable t) {
-            LOGGER.debug("[LC2H] Could not reset Lost Cities generation guards: {}", t.getMessage());
-        }
-        try {
-            mcjty.lostcities.setup.Config.resetProfileCache();
-            LOGGER.debug("[LC2H] Reset Lost Cities profile cache at server start");
-        } catch (Throwable t) {
-            LOGGER.debug("[LC2H] Could not reset Lost Cities profile cache: {}", t.getMessage());
-        }
         try {
             if (Lc2hRuntimeModes.worldParityAuto()) {
                 PreCaptureTargetTraceRegistry.armForUpcomingRun();
@@ -426,22 +408,6 @@ public class LC2H {
             }
         } catch (Throwable t) {
             LOGGER.warn("[LC2H] Failed to apply parity profile overrides", t);
-        }
-        resetLostCitiesLifecycleCaches("server start");
-
-        try {
-            if (AsyncChunkWarmup.shouldInitializeGpuWarmupOnServerStart()) {
-                AsyncChunkWarmup.initializeGpuWarmup();
-                if (org.admany.lc2h.config.ConfigManager.ENABLE_DEBUG_LOGGING) {
-                    LOGGER.info("[LC2H] GPU warmup initialized during server startup");
-                } else {
-                    LOGGER.debug("[LC2H] GPU warmup initialized during server startup");
-                }
-            } else {
-                LOGGER.debug("[LC2H] Skipping GPU warmup initialization during server startup. It will initialize on first active use");
-            }
-        } catch (Throwable t) {
-            LOGGER.warn("[LC2H] Failed to initialize GPU warmup during server startup: {}", t.getMessage());
         }
 
         VineClusterCleaner.initialize(event.getServer());
@@ -468,42 +434,6 @@ public class LC2H {
             AsyncIssueMonitor.start(event.getServer());
         } catch (Throwable t) {
             LOGGER.warn("[LC2H] Failed to start AsyncIssueMonitor: {}", t.getMessage());
-        }
-
-        try {
-            java.util.concurrent.ScheduledExecutorService cleanupExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "lc2h-gpu-cleanup");
-                t.setDaemon(true);
-                return t;
-            });
-            cleanupExecutor.scheduleAtFixedRate(() -> {
-                try {
-                    org.admany.lc2h.worldgen.gpu.GPUMemoryManager.cleanupOldEntries(2 * 60 * 1000);
-                    String stats = org.admany.lc2h.worldgen.gpu.GPUMemoryManager.getMemoryStats();
-                    LOGGER.debug("[LC2H] GPU memory cleanup completed: {}", stats);
-
-                    if (stats.contains("MB used")) {
-                        try {
-                            String memoryPart = stats.substring(stats.indexOf("MB used") - 10, stats.indexOf("MB used")).trim();
-                            int memoryMB = Integer.parseInt(memoryPart.split(": ")[1]);
-                            if (memoryMB > 100) {
-                                org.admany.lc2h.worldgen.gpu.GPUMemoryManager.continuousCleanup();
-                            }
-                        } catch (Exception e) {
-                            LOGGER.debug("[LC2H] Could not parse memory stats: {}", stats);
-                        }
-                    }
-                } catch (Throwable t) {
-                    LOGGER.warn("[LC2H] GPU memory cleanup failed: {}", t.getMessage());
-                }
-            }, 30, 30, java.util.concurrent.TimeUnit.SECONDS);
-            if (org.admany.lc2h.config.ConfigManager.ENABLE_DEBUG_LOGGING) {
-                LOGGER.info("[LC2H] Aggressive GPU memory cleanup scheduler started (30s intervals)");
-            } else {
-                LOGGER.debug("[LC2H] Aggressive GPU memory cleanup scheduler started (30s intervals)");
-            }
-        } catch (Throwable t) {
-            LOGGER.warn("Failed to start GPU memory cleanup: {}", t.getMessage());
         }
 
     }
@@ -613,7 +543,7 @@ public class LC2H {
         }
 
         try {
-            org.admany.lc2h.world.cleanup.VineClusterCleaner.shutdown();
+            org.admany.lc2h.worldgen.cleanup.VineClusterCleaner.shutdown();
             LOGGER.info("[LC2H] Vine cluster cleaner shut down");
         } catch (Throwable t) {
             LOGGER.warn("[LC2H] Error shutting down vine cluster cleaner: {}", t.getMessage());
@@ -627,7 +557,6 @@ public class LC2H {
         }
 
         try {
-            // Heavy cleanup is deferred to ServerStoppedEvent so it doesn't block world saving.
             SHUTDOWN_FINALIZED.set(false);
         } catch (Throwable ignored) {
         }
@@ -639,7 +568,6 @@ public class LC2H {
             return;
         }
         LifecycleTortureTracker.onPlayerJoin(player);
-        AsyncChunkWarmup.initializeGpuWarmup();
         AsyncChunkWarmup.notifyPlayerJoin();
         tryStartAsyncAfterDelay(player);
     }
@@ -712,12 +640,9 @@ public class LC2H {
         }
         LifecycleTortureTracker.onServerStopped(event.getServer());
         try {
-            org.admany.lc2h.worldgen.gpu.CityCenterGpuCache.clearAll();
-            org.admany.lc2h.worldgen.gpu.TerrainCorrectionGpuPipeline.clearRegions();
-            org.admany.lc2h.worldgen.gpu.GPUMemoryManager.clearAllGPUCaches();
-            LOGGER.info("[LC2H] GPU caches cleared");
+            org.admany.lc2h.worldgen.lostcities.CityCenterCache.clearAll();
         } catch (Throwable t) {
-            LOGGER.warn("[LC2H] Error clearing GPU caches: {}", t.getMessage());
+            LOGGER.warn("[LC2H] Error clearing city center cache: {}", t.getMessage());
         }
 
         try {
@@ -922,16 +847,6 @@ public class LC2H {
             .executes(ctx -> showCommandHelp(ctx.getSource()))
             .then(Commands.literal("help").executes(ctx -> showCommandHelp(ctx.getSource())))
             .then(Commands.literal("status").executes(ctx -> reportStats(ctx.getSource())))
-            .then(Commands.literal("gpu")
-                .executes(ctx -> showGpuStatus(ctx.getSource()))
-                .then(Commands.literal("status").executes(ctx -> showGpuStatus(ctx.getSource())))
-                .then(Commands.literal("cleanup")
-                    .requires(source -> source.hasPermission(2))
-                    .executes(ctx -> {
-                        GPUMemoryManager.comprehensiveCleanup();
-                        ChatMessenger.success(ctx.getSource(), "GPU cache cleanup completed");
-                        return showGpuStatus(ctx.getSource());
-                    })))
             .then(Commands.literal("cache")
                 .executes(ctx -> showCacheStatus(ctx.getSource()))
                 .then(Commands.literal("status").executes(ctx -> showCacheStatus(ctx.getSource())))
@@ -1013,8 +928,9 @@ public class LC2H {
             .executes(ctx -> {
                 ChatMessenger.info(ctx.getSource(), "Developer tools are grouped under /lc2h dev");
                 ChatMessenger.commandLine(ctx.getSource(), "/lc2h dev diagnostics", "Full internal diagnostics");
-                ChatMessenger.commandLine(ctx.getSource(), "/lc2h dev hooks", "Critical mixin hook state");
-                ChatMessenger.commandLine(ctx.getSource(), "/lc2h dev kernelbench", "Kernel benchmark tools");
+                ChatMessenger.commandLine(ctx.getSource(), "/lc2h dev whyflat", "Explain terrain flattening here");
+                ChatMessenger.commandLine(ctx.getSource(), "/lc2h dev blend", "City terrain blend state, map and slope");
+                ChatMessenger.commandLine(ctx.getSource(), "/lc2h dev profile <name>", "Override the Lost Cities profile");
                 return 1;
             });
         DebugCommands.appendTo(developer);
@@ -1025,7 +941,6 @@ public class LC2H {
     private static int showCommandHelp(CommandSourceStack source) {
         ChatMessenger.info(source, "LC2H V4 commands");
         ChatMessenger.commandLine(source, "/lc2h status", "Runtime, queue and cache status");
-        ChatMessenger.commandLine(source, "/lc2h gpu", "GPU backend and workload status");
         ChatMessenger.commandLine(source, "/lc2h cache", "Feature cache status and maintenance");
         ChatMessenger.commandLine(source, "/lc2h cleanup chunk [radius]", "Rescan loaded chunks for worldgen artifacts");
         ChatMessenger.commandLine(source, "/lc2h terrain explain", "Explain the terrain plan at your position");
@@ -1045,13 +960,6 @@ public class LC2H {
         ChatMessenger.commandLine(source, "/lc2h diagnostics monitor status", "Show monitor state");
         ChatMessenger.commandLine(source, "/lc2h diagnostics monitor start 60", "Capture a bounded 60 second monitor report");
         ChatMessenger.commandLine(source, "/lc2h diagnostics dump", "Write an immediate stall dump");
-        return 1;
-    }
-
-    private static int showGpuStatus(CommandSourceStack source) {
-        String stats = GPUMemoryManager.getComprehensiveMemoryStats()
-            + " | " + AsyncChunkWarmup.describeGpuProcessingStats();
-        ChatMessenger.info(source, net.minecraft.network.chat.Component.translatable("lc2h.command.gpu.stats", stats));
         return 1;
     }
 
@@ -1157,7 +1065,6 @@ public class LC2H {
         double warmupHitRate = warmupTotal > 0 ? (warmupHits * 100.0) / warmupTotal : 0.0;
 
         int planned = AsyncMultiChunkPlanner.getPlannedCount();
-        int gpuCache = AsyncMultiChunkPlanner.getGpuDataCacheSize();
 
         PlannerBatchQueue.PlannerBatchStats planner = PlannerBatchQueue.snapshotStats();
         String plannerKinds = formatPlannerKinds(planner.pendingByKind());
@@ -1168,12 +1075,6 @@ public class LC2H {
         int pendingScans = ChunkPostProcessor.getPendingScanCount();
         ViewCullingStats.Snapshot viewCulling = ViewCullingStats.snapshot();
         ChunkGenTracker.PrioritySnapshot prioritySnapshot = ChunkGenTracker.prioritySnapshot();
-
-        int gpuEntries = GPUMemoryManager.getCachedEntryCount();
-        long gpuBytes = GPUMemoryManager.getCachedBytes();
-        long diskEntries = GPUMemoryManager.getDiskCacheEntryCount();
-        long diskBytes = GPUMemoryManager.getDiskCacheBytes();
-        long quantifiedBytes = GPUMemoryManager.getQuantifiedAPICacheSize();
 
         org.admany.lc2h.data.cache.FeatureCache.CacheStats cacheStats = org.admany.lc2h.data.cache.FeatureCache.snapshot();
         long localCacheEntries = cacheStats.localEntries();
@@ -1200,7 +1101,7 @@ public class LC2H {
                 PlannerBatchQueue.getDuplicateDropCount())));
         lines.add(statLine(net.minecraft.network.chat.Component.translatable("lc2h.command.stats.label.multichunk").getString(),
             net.minecraft.network.chat.Component.translatable("lc2h.command.stats.body.multichunk",
-                planned, gpuCache).getString()));
+                planned).getString()));
         lines.add(statLine(net.minecraft.network.chat.Component.translatable("lc2h.command.stats.label.warmup").getString(),
             net.minecraft.network.chat.Component.translatable("lc2h.command.stats.body.warmup",
                 warmupQueue, warmupActive, String.format(Locale.ROOT, "%.1f", warmupHitRate), warmupHits, warmupTotal).getString()));
@@ -1221,12 +1122,6 @@ public class LC2H {
                 viewCulling.warmupQueue(),
                 viewCulling.warmupBatch(),
                 viewCulling.mainThreadApply()).getString()));
-        lines.add(statLine(net.minecraft.network.chat.Component.translatable("lc2h.command.stats.label.gpu").getString(),
-            net.minecraft.network.chat.Component.translatable("lc2h.command.stats.body.gpu",
-                gpuEntries, formatBytes(gpuBytes), diskEntries, formatBytes(diskBytes), formatBytes(quantifiedBytes)).getString()));
-        lines.add(statLine("GPU compute", AsyncChunkWarmup.describeGpuProcessingStats()));
-        lines.add(statLine("GPU cache",
-            String.format(Locale.ROOT, "promotions=%d", GPUMemoryManager.getDiskPromotionCount())));
         if (quantifiedEntries != null) {
             String pressureLabel = net.minecraft.network.chat.Component.translatable(cachePressure
                 ? "lc2h.command.stats.pressure.high"
@@ -1246,9 +1141,7 @@ public class LC2H {
             lines.add(statLine(net.minecraft.network.chat.Component.translatable("lc2h.command.stats.label.quantified").getString(),
                 net.minecraft.network.chat.Component.translatable("lc2h.command.stats.body.quantified",
                     schedulerStats.totalTasks(),
-                    schedulerStats.gpuTasks(),
-                    schedulerStats.cpuTasks(),
-                    String.format(Locale.ROOT, "%.2f", schedulerStats.gpuUtilizationRatio())).getString()));
+                    schedulerStats.cpuTasks()).getString()));
         }
         sendBoxedStats(source, net.minecraft.network.chat.Component.translatable("lc2h.command.stats.title").getString(), lines);
 
@@ -1263,8 +1156,8 @@ public class LC2H {
                     PlannerBatchQueue.getPressureDropCount(),
                     PlannerBatchQueue.getDuplicateDropCount()))).append('\n')
             .append(statLine("MultiChunk",
-                String.format(Locale.ROOT, "planned=%d gpuCache=%d",
-                    planned, gpuCache))).append('\n')
+                String.format(Locale.ROOT, "planned=%d",
+                    planned))).append('\n')
             .append(statLine("Warmup",
                 String.format(Locale.ROOT, "regionQueue=%d activeBatches=%d hitRate=%.1f%% (%d/%d)",
                     warmupQueue, warmupActive, warmupHitRate, warmupHits, warmupTotal))).append('\n')
@@ -1284,13 +1177,7 @@ public class LC2H {
                     viewCulling.multiChunkPending(),
                     viewCulling.warmupQueue(),
                     viewCulling.warmupBatch(),
-                    viewCulling.mainThreadApply()))).append('\n')
-            .append(statLine("GPU",
-                String.format(Locale.ROOT, "entries=%d mem=%s diskEntries=%d diskMem=%s qApiMem=%s",
-                    gpuEntries, formatBytes(gpuBytes), diskEntries, formatBytes(diskBytes), formatBytes(quantifiedBytes)))).append('\n');
-        log.append(statLine("GPU compute", AsyncChunkWarmup.describeGpuProcessingStats())).append('\n');
-        log.append(statLine("GPU cache",
-            String.format(Locale.ROOT, "promotions=%d", GPUMemoryManager.getDiskPromotionCount()))).append('\n');
+                    viewCulling.mainThreadApply()))).append('\n');
         if (quantifiedEntries != null) {
             log.append(statLine("FeatureCache",
                 String.format(Locale.ROOT, "local=%d distributed=%d mem=%dMB pressure=%s",
@@ -1302,8 +1189,8 @@ public class LC2H {
         }
         if (schedulerStats != null) {
             log.append(statLine("Quantified",
-                String.format(Locale.ROOT, "total=%d gpu=%d cpu=%d gpuRatio=%.2f",
-                    schedulerStats.totalTasks(), schedulerStats.gpuTasks(), schedulerStats.cpuTasks(), schedulerStats.gpuUtilizationRatio()))).append('\n');
+                String.format(Locale.ROOT, "total=%d cpu=%d",
+                    schedulerStats.totalTasks(), schedulerStats.cpuTasks()))).append('\n');
         }
         LOGGER.info(log.toString());
         return 1;

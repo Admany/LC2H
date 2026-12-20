@@ -67,7 +67,6 @@ public final class ChunkDebugExporter {
     private ChunkDebugExporter() {
     }
 
-    /** Build the in-game report for the selected chunk. */
     public static List<String> explainSelection(ServerPlayer player,
                                                  ChunkDebugManager.ChunkSelection selection) {
         if (player == null) {
@@ -227,7 +226,6 @@ public final class ChunkDebugExporter {
         return null;
     }
 
-    /** Export the terrain report for the selected chunk. */
     private static JsonObject buildTerrainDecisionJson(ServerPlayer player,
                                                         IDimensionInfo provider,
                                                         ChunkCoord coord) {
@@ -908,7 +906,7 @@ public final class ChunkDebugExporter {
                         if (y > airMaxY) {
                             airMaxY = y;
                         }
-                        // Track what surrounds air pockets to identify carving sources.
+
                         collectAirNeighbors(level, baseX + x, y, baseZ + z, airNeighborCounts);
                         continue;
                     }

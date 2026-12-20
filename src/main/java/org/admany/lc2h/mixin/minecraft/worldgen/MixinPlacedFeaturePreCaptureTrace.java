@@ -19,7 +19,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(PlacedFeature.class)
 public abstract class MixinPlacedFeaturePreCaptureTrace {
-
     @Inject(
         method = "placeWithBiomeCheck(Lnet/minecraft/world/level/WorldGenLevel;Lnet/minecraft/world/level/chunk/ChunkGenerator;Lnet/minecraft/util/RandomSource;Lnet/minecraft/core/BlockPos;)Z",
         at = @At("HEAD"))
@@ -28,9 +27,6 @@ public abstract class MixinPlacedFeaturePreCaptureTrace {
                                               RandomSource random,
                                               BlockPos origin,
                                               CallbackInfoReturnable<Boolean> cir) {
-        // TreeFeature capture must finish before biome decoration advances to
-        // another top-level placed feature.  Do not let an aborted tree call
-        // virtualize/capture unrelated vegetation such as glow lichen.
         DeferredTreeCaptureContext.discardStalePlacedFeatureCapture();
         PreCaptureTargetTraceRegistry.recordDecorationPlacedFeatureEnter(
             lc2h$placedFeatureId(),

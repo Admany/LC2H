@@ -1,0 +1,78 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+}
+
+version = '1.0.0'
+group = 'org.admany.lc2hparity'
+base { archivesName = 'lc2hparity-neoforge-26.3' }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+sourceSets {
+    main {
+        java { srcDirs = [layout.buildDirectory.dir('generated/common'), file('src/main/java')] }
+    }
+}
+
+dependencies {
+    implementation 'net.neoforged:neoforge:26.3.0.83'
+    runtimeOnly 'com.github.oshi:oshi-core:6.9.0'
+    runtimeOnly 'net.java.dev.jna:jna:5.17.0'
+    runtimeOnly 'net.java.dev.jna:jna-platform:5.17.0'
+}
+
+// Lanes: -Plc2hparity.runDir=<dir>; that dir's mods/ holds Lost Cities (+ LC2H + Quantified API for the test lane).
+def laneDir = (findProperty('lc2hparity.runDir') ?: 'run').toString()
+def passProps = ['lc2hparity.radius', 'lc2hparity.mode', 'lc2hparity.centerX', 'lc2hparity.centerZ',
+                 'lc2hparity.window', 'lc2hparity.resultFile', 'lc2hparity.commands']
+
+runs {
+    client {
+        workingDirectory file(laneDir)
+        modSource project.sourceSets.main
+        argument '--username'
+        argument 'LC2HTest'
+        systemProperty 'lc2hparity.ui', 'true'
+        def extra = findProperty('lc2hparity.jvmArgs')
+        if (extra != null && extra.toString().trim()) {
+            extra.toString().split(' ').each { a -> if (a.trim()) jvmArgument a.trim() }
+        }
+    }
+    server {
+        workingDirectory file(laneDir)
+        argument '--nogui'
+        modSource project.sourceSets.main
+        passProps.each { p ->
+            def v = findProperty(p)
+            if (v != null && v.toString().trim()) { systemProperty p, v.toString() }
+        }
+        def extra = findProperty('lc2hparity.jvmArgs')
+        if (extra != null && extra.toString().trim()) {
+            extra.toString().split(' ').each { a -> if (a.trim()) jvmArgument a.trim() }
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+tasks.register('prepareDriverCommon') {
+    def commonDir = file('../common/src/main/java')
+    def outDir = layout.buildDirectory.dir('generated/common')
+    inputs.dir(commonDir)
+    outputs.dir(outDir)
+    doLast {
+        def out = outDir.get().asFile
+        project.delete(out)
+        fileTree(commonDir).matching { include '**/*.java' }.files.each { src ->
+            def rel = commonDir.toPath().relativize(src.toPath()).toString()
+            def dest = new File(out, rel)
+            dest.parentFile.mkdirs()
+            def text = src.getText('UTF-8')
+            text = text.replaceAll(/\bpos\.([xz])\b(?!\()/, 'pos.$1()')
+            dest.setText(text, 'UTF-8')
+        }
+    }
+}
+tasks.named('compileJava') { dependsOn 'prepareDriverCommon' }
+tasks.matching { it.name == 'processResources' }.configureEach { dependsOn 'prepareDriverCommon' }

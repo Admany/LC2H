@@ -9,18 +9,15 @@ import net.minecraftforge.fml.common.Mod;
 import org.admany.lc2h.LC2H;
 
 import java.time.Instant;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class ShadowMutationTraceRegistry {
-
+    private static final boolean ENABLED = Boolean.getBoolean("lc2h.shadowTrace");
     private static final int MAX_RECORDS = Math.max(4_096,
         Integer.getInteger("lc2h.shadowTrace.maxRecords", 65_536));
     private static final ConcurrentHashMap<TraceKey, TraceRecord> BY_TRACE = new ConcurrentHashMap<>();
@@ -37,7 +34,7 @@ public final class ShadowMutationTraceRegistry {
     }
 
     public static void recordPlanQueued(ChunkShadowMutationPlan plan) {
-        if (plan == null || plan.chunk() == null || plan.entries() == null) {
+        if (!ENABLED || plan == null || plan.chunk() == null || plan.entries() == null) {
             return;
         }
         ChunkCoord chunk = plan.chunk();
@@ -70,6 +67,9 @@ public final class ShadowMutationTraceRegistry {
                                       String stage,
                                       String reason,
                                       String previousState) {
+        if (!ENABLED) {
+            return;
+        }
         TraceRecord trace = trace(plan, opIndex, pos, entry);
         synchronized (trace) {
             if (!trace.finalized) {
@@ -95,6 +95,9 @@ public final class ShadowMutationTraceRegistry {
                                      ChunkShadowMutationPlan.Entry entry,
                                      String stage,
                                      String reason) {
+        if (!ENABLED) {
+            return;
+        }
         TraceRecord trace = trace(plan, opIndex, pos, entry);
         synchronized (trace) {
             trace.lastStage = stage;
@@ -115,6 +118,9 @@ public final class ShadowMutationTraceRegistry {
                                      boolean scheduledGravityTick,
                                      boolean supportSensitive,
                                      boolean neighborAdjusted) {
+        if (!ENABLED) {
+            return;
+        }
         TraceRecord trace = trace(plan, opIndex, pos, entry);
         synchronized (trace) {
             long now = System.currentTimeMillis();

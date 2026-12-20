@@ -18,7 +18,6 @@ import org.admany.lc2h.worldgen.lostcities.LostCitiesGenerationLocks;
 import org.admany.lc2h.util.PackedCoordinateKey;
 
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,7 +35,6 @@ import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class CityShiftField {
-
     private static final int REGION_SIDE = 32;
 
     private static final int MAX_HALO = Math.max(12, Math.min(64,
@@ -46,8 +44,6 @@ public final class CityShiftField {
 
     private static final double SQRT2 = Math.sqrt(2.0D);
 
-    /* Sample the natural height on a coarse lattice and interpolate between
-     * samples so each region has a bounded amount of work. */
     private static final int COARSE_STRIDE = Math.max(4, Math.min(32,
         Integer.getInteger("lc2h.terrain.shift.coarseStride", 16)));
 
@@ -60,32 +56,32 @@ public final class CityShiftField {
     private static final int MAX_CACHED_REGIONS = Math.max(32,
         Integer.getInteger("lc2h.terrain.shift.cacheMaxRegions", 512));
 
-    private static final int ROLE_TILE_SIDE = 32;
+    private static final int ROLE_TILE_SIDE = 8;
 
     private static final int MAX_ROLE_TILES = Math.max(64,
-        Integer.getInteger("lc2h.terrain.shift.roleCacheMaxTiles", 4096));
+        Integer.getInteger("lc2h.terrain.shift.roleCacheMaxTiles", 16384));
 
     private static final Map<RegionKey, Region> CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentLinkedQueue<RegionKey> CACHE_ORDER = new ConcurrentLinkedQueue<>();
-    /** One immutable build per region without holding a monitor during noise sampling. */
+
     private static final Map<RegionKey, CompletableFuture<Region>> REGION_FLIGHTS =
         new ConcurrentHashMap<>();
     private static final Map<IDimensionInfo, RoleCache> ROLES =
         new ConcurrentHashMap<>();
 
-    /* Build fields on a small side pool so worldgen workers do not do the
-     * full regional height pass themselves. */
-    private static final int ASYNC_BUILD_THREADS = Math.max(1, Math.min(2,
-        Integer.getInteger("lc2h.terrain.shift.asyncThreads", 1)));
+    private static final int SHIFT_CPUS = Math.max(1, org.admany.lc2h.concurrency.CpuBudget.WORKERS);
+    private static final int ASYNC_BUILD_THREADS = Math.max(1, Math.min(4,
+        Integer.getInteger("lc2h.terrain.shift.asyncThreads", Math.max(2, SHIFT_CPUS / 4))));
     private static final int ASYNC_BUILD_QUEUE = Math.max(4, Math.min(64,
         Integer.getInteger("lc2h.terrain.shift.asyncQueue", 32)));
-    private static final int ROLE_BUILD_THREADS = Math.max(1, Math.min(4,
-        Integer.getInteger("lc2h.terrain.shift.roleAsyncThreads", 2)));
+    private static final int ROLE_BUILD_THREADS = Math.max(1, Math.min(8,
+        Integer.getInteger("lc2h.terrain.shift.roleAsyncThreads", Math.max(2, SHIFT_CPUS / 2))));
+    private static final int PREFETCH_CHUNKS = Math.max(0, Math.min(96,
+        Integer.getInteger("lc2h.terrain.shift.prefetchChunks", 0)));
     private static final int ROLE_BUILD_QUEUE = Math.max(16, Math.min(256,
-        Integer.getInteger("lc2h.terrain.shift.roleAsyncQueue", 128)));
+        Integer.getInteger("lc2h.terrain.shift.roleAsyncQueue", 256)));
     private static final long ASYNC_RETRY_DELAY_NANOS = TimeUnit.SECONDS.toNanos(1L);
-    private static final long WORLDGEN_QUIET_NANOS = TimeUnit.MILLISECONDS.toNanos(Math.max(50L,
-        Long.getLong("lc2h.terrain.shift.worldgenQuietMs", 350L)));
+    private static final long QUEUE_RETRY_DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(20L);
     private static final int ROLE_YIELD_INTERVAL = Math.max(1, Math.min(32,
         Integer.getInteger("lc2h.terrain.shift.roleYieldInterval", 8)));
     private static final AtomicInteger ASYNC_THREAD_IDS = new AtomicInteger();
@@ -121,9 +117,24 @@ public final class CityShiftField {
             },
             new ThreadPoolExecutor.AbortPolicy());
     private static final AtomicLong LIFECYCLE = new AtomicLong();
+    private static final Set<CompletableFuture<Region>> READINESS_WAITS = ConcurrentHashMap.newKeySet();
 
     private static final ThreadLocal<Boolean> ROLE_TILE_BUILD_CONTEXT =
-        ThreadLocal.withInitial(() -> Boolean.FALSE);
+        org.admany.lc2h.util.FastThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    private static final class RegionMemo {
+        private IDimensionInfo provider;
+        private ResourceKey<Level> dimension;
+        private int regionX;
+        private int regionZ;
+        private int ground;
+        private int version;
+        private long lifecycle = -1L;
+        private Region region;
+    }
+
+    private static final ThreadLocal<RegionMemo> REGION_MEMO =
+        org.admany.lc2h.util.FastThreadLocal.withInitial(RegionMemo::new);
 
     private static final AtomicLong REGIONS_BUILT = new AtomicLong();
     private static final AtomicLong REGION_HITS = new AtomicLong();
@@ -169,10 +180,6 @@ public final class CityShiftField {
     private static final AtomicLong PREWARM_NO_WAIT = new AtomicLong();
     private static final Map<RegionKey, Long> ASYNC_RETRY_AFTER = new ConcurrentHashMap<>();
 
-    /* Live-config shape controls.  The previous solver used only maxShift and
-     * the erosion slope, allowing a city demand to run hundreds of blocks
-     * into a natural ridge.  A bounded run-out keeps the city edge smooth
-     * without turning the adjacent mountain into a wall. */
     private static volatile int BLEND_WIDTH_BLOCKS = 36;
     private static volatile double BLEND_SOFTNESS = 1.4D;
 
@@ -196,7 +203,9 @@ public final class CityShiftField {
         if (dimension == null) {
             return null;
         }
-        return new Context(provider, dimension, profile, terrain, ShiftSettings.current());
+        Context context = new Context(provider, dimension, profile, terrain, ShiftSettings.current());
+        org.admany.lc2h.compat.DhRoughTerrainPreview.register(context);
+        return context;
     }
 
     public static double sample(Context context, int blockX, int blockZ) {
@@ -211,8 +220,11 @@ public final class CityShiftField {
         if (context == null || !context.settings().enabled()) {
             return 0.0D;
         }
-        Region region = region(context,
+        Region region = memoRegion(context,
             Math.floorDiv(chunkX, REGION_SIDE), Math.floorDiv(chunkZ, REGION_SIDE));
+        if (region == null && org.admany.lc2h.worldgen.Determinism.ON) {
+            region = exactRegion(context, Math.floorDiv(chunkX, REGION_SIDE), Math.floorDiv(chunkZ, REGION_SIDE));
+        }
         if (region == null) {
             REGION_FALLBACKS.incrementAndGet();
             return fallbackShift(context, chunkX, chunkZ);
@@ -229,16 +241,10 @@ public final class CityShiftField {
         return natural - (int) Math.round(shiftAtChunk(context, chunkX, chunkZ));
     }
 
-    public static double slopeLimitAtChunk(Context context, int chunkX, int chunkZ) {
-        if (context == null) {
-            return 0.0D;
-        }
-        double erosion = context.terrain().erosionAt((chunkX << 4) + 8, (chunkZ << 4) + 8);
-        return context.settings().slopeForErosion(erosion);
-    }
-
     public static void clear() {
+        org.admany.lc2h.compat.DhRoughTerrainPreview.clear();
         LIFECYCLE.incrementAndGet();
+        READINESS_WAITS.forEach(wait -> wait.cancel(false));
         REGION_FLIGHTS.values().forEach(flight -> flight.cancel(false));
         ROLES.values().forEach(RoleCache::cancel);
         CACHE.clear();
@@ -249,15 +255,11 @@ public final class CityShiftField {
         IntercityHighwayIndex.clear();
     }
 
-    /** Start a regional field build before the NOISE status. */
     public static void prewarm(Context context, int chunkX, int chunkZ) {
         if (context == null || !context.settings().enabled()) {
             return;
         }
         PREWARM_REQUESTS.incrementAndGet();
-        long lifecycle = LIFECYCLE.get();
-        prepareRoleWindow(context,
-            Math.floorDiv(chunkX, REGION_SIDE), Math.floorDiv(chunkZ, REGION_SIDE), lifecycle);
         Region ready = region(context,
             Math.floorDiv(chunkX, REGION_SIDE), Math.floorDiv(chunkZ, REGION_SIDE));
         if (ready != null) {
@@ -267,30 +269,45 @@ public final class CityShiftField {
         }
     }
 
-    /** Return the NOISE-stage dependency for the chunk's field regions. */
     public static CompletableFuture<Void> readyForChunk(Context context, int chunkX, int chunkZ) {
         if (context == null || !context.settings().enabled()) {
             return CompletableFuture.completedFuture(null);
         }
-        Set<Long> regions = new HashSet<>();
-        for (int dz = -2; dz <= 2; dz++) {
-            for (int dx = -2; dx <= 2; dx++) {
-                int regionX = Math.floorDiv(chunkX + dx, REGION_SIDE);
-                int regionZ = Math.floorDiv(chunkZ + dz, REGION_SIDE);
-                regions.add(((long) regionX << 32) ^ (regionZ & 0xffffffffL));
+        int minX = Math.floorDiv(chunkX - 2, REGION_SIDE);
+        int maxX = Math.floorDiv(chunkX + 2, REGION_SIDE);
+        int minZ = Math.floorDiv(chunkZ - 2, REGION_SIDE);
+        int maxZ = Math.floorDiv(chunkZ + 2, REGION_SIDE);
+        CompletableFuture<?>[] futures = new CompletableFuture<?>[(maxX - minX + 1) * (maxZ - minZ + 1)];
+        int index = 0;
+        for (int regionZ = minZ; regionZ <= maxZ; regionZ++) {
+            for (int regionX = minX; regionX <= maxX; regionX++) {
+                futures[index++] = readyRegion(context, regionX, regionZ);
             }
         }
-        CompletableFuture<?>[] futures = new CompletableFuture<?>[regions.size()];
-        int index = 0;
-        for (long packed : regions) {
-            int regionX = (int) (packed >> 32);
-            int regionZ = (int) packed;
-            futures[index++] = readyRegion(context, regionX, regionZ);
-        }
+        prefetchAround(context, chunkX, chunkZ, minX, maxX, minZ, maxZ);
         return CompletableFuture.allOf(futures);
     }
 
+    private static void prefetchAround(Context context, int chunkX, int chunkZ,
+                                       int neededMinX, int neededMaxX, int neededMinZ, int neededMaxZ) {
+        if (PREFETCH_CHUNKS <= 0) {
+            return;
+        }
+        int minRegionX = Math.floorDiv(chunkX - PREFETCH_CHUNKS, REGION_SIDE);
+        int maxRegionX = Math.floorDiv(chunkX + PREFETCH_CHUNKS, REGION_SIDE);
+        int minRegionZ = Math.floorDiv(chunkZ - PREFETCH_CHUNKS, REGION_SIDE);
+        int maxRegionZ = Math.floorDiv(chunkZ + PREFETCH_CHUNKS, REGION_SIDE);
+        for (int regionZ = minRegionZ; regionZ <= maxRegionZ; regionZ++) {
+            for (int regionX = minRegionX; regionX <= maxRegionX; regionX++) {
+                if (regionX < neededMinX || regionX > neededMaxX || regionZ < neededMinZ || regionZ > neededMaxZ) {
+                    region(context, regionX, regionZ);
+                }
+            }
+        }
+    }
+
     private static CompletableFuture<Region> readyRegion(Context context, int regionX, int regionZ) {
+        long lifecycle = LIFECYCLE.get();
         RegionKey key = new RegionKey(context.provider(), context.dimension(), regionX, regionZ,
             context.profile().GROUNDLEVEL, context.settings().version());
         Region cached = CACHE.get(key);
@@ -304,24 +321,27 @@ public final class CityShiftField {
         }
         CompletableFuture<Region> flight = REGION_FLIGHTS.get(key);
         if (flight != null) {
-            return awaitRegionReady(context, regionX, regionZ, key, flight);
+            return awaitRegionReady(context, regionX, regionZ, key, flight, lifecycle);
         }
-        /* Keep the dependency pending when the builder is not available. A
-         * delayed retry prevents an edge chunk from running without a field. */
-        return retryRegionReady(context, regionX, regionZ, key);
+
+        return retryRegionReady(context, regionX, regionZ, key, lifecycle);
     }
 
     private static CompletableFuture<Region> awaitRegionReady(Context context,
                                                                int regionX,
                                                                int regionZ,
                                                                RegionKey key,
-                                                               CompletableFuture<Region> flight) {
-        CompletableFuture<Region> result = new CompletableFuture<>();
+                                                               CompletableFuture<Region> flight,
+                                                               long lifecycle) {
+        CompletableFuture<Region> result = newReadinessWait(lifecycle);
         flight.whenComplete((built, failure) -> {
+            if (cancelStaleReadiness(result, lifecycle)) {
+                return;
+            }
             if (built != null && failure == null) {
                 result.complete(built);
             } else {
-                scheduleRegionRetry(context, regionX, regionZ, key, result);
+                scheduleRegionRetry(context, regionX, regionZ, key, result, lifecycle);
             }
         });
         return result;
@@ -330,26 +350,47 @@ public final class CityShiftField {
     private static CompletableFuture<Region> retryRegionReady(Context context,
                                                                int regionX,
                                                                int regionZ,
-                                                               RegionKey key) {
-        CompletableFuture<Region> result = new CompletableFuture<>();
-        scheduleRegionRetry(context, regionX, regionZ, key, result);
+                                                               RegionKey key,
+                                                               long lifecycle) {
+        CompletableFuture<Region> result = newReadinessWait(lifecycle);
+        scheduleRegionRetry(context, regionX, regionZ, key, result, lifecycle);
         return result;
+    }
+
+    static CompletableFuture<Region> newReadinessWait(long lifecycle) {
+        CompletableFuture<Region> result = new CompletableFuture<>();
+        READINESS_WAITS.add(result);
+        result.whenComplete((region, failure) -> READINESS_WAITS.remove(result));
+        cancelStaleReadiness(result, lifecycle);
+        return result;
+    }
+
+    static long readinessLifecycle() {
+        return LIFECYCLE.get();
+    }
+
+    private static boolean cancelStaleReadiness(CompletableFuture<?> result, long lifecycle) {
+        if (lifecycle != LIFECYCLE.get()) {
+            result.cancel(false);
+        }
+        return result.isDone();
     }
 
     private static void scheduleRegionRetry(Context context,
                                             int regionX,
                                             int regionZ,
                                             RegionKey key,
-                                            CompletableFuture<Region> result) {
-        if (result.isDone()) {
+                                            CompletableFuture<Region> result,
+                                            long lifecycle) {
+        if (cancelStaleReadiness(result, lifecycle)) {
             return;
         }
         Long retryAt = ASYNC_RETRY_AFTER.get(key);
         long delay = retryAt == null
-            ? ASYNC_RETRY_DELAY_NANOS
+            ? QUEUE_RETRY_DELAY_NANOS
             : Math.max(1L, retryAt - System.nanoTime());
         CompletableFuture.delayedExecutor(delay, TimeUnit.NANOSECONDS).execute(() -> {
-            if (result.isDone()) {
+            if (cancelStaleReadiness(result, lifecycle)) {
                 return;
             }
             try {
@@ -367,22 +408,24 @@ public final class CityShiftField {
                 CompletableFuture<Region> flight = REGION_FLIGHTS.get(key);
                 if (flight != null) {
                     flight.whenComplete((built, failure) -> {
+                        if (cancelStaleReadiness(result, lifecycle)) {
+                            return;
+                        }
                         if (built != null && failure == null) {
                             result.complete(built);
                         } else {
-                            scheduleRegionRetry(context, regionX, regionZ, key, result);
+                            scheduleRegionRetry(context, regionX, regionZ, key, result, lifecycle);
                         }
                     });
                 } else {
-                    scheduleRegionRetry(context, regionX, regionZ, key, result);
+                    scheduleRegionRetry(context, regionX, regionZ, key, result, lifecycle);
                 }
             } catch (Throwable ignored) {
-                scheduleRegionRetry(context, regionX, regionZ, key, result);
+                scheduleRegionRetry(context, regionX, regionZ, key, result, lifecycle);
             }
         });
     }
 
-    /** Return the natural surface stored with a published field. */
     public static Integer plannedNaturalSurface(Context context, int chunkX, int chunkZ) {
         Region region = cachedRegion(context, chunkX, chunkZ);
         if (region == null) {
@@ -392,7 +435,6 @@ public final class CityShiftField {
             + Math.floorMod(chunkX, REGION_SIDE)]);
     }
 
-    /** Return the smoothed native surface stored with a published field. */
     public static Integer plannedReferenceSurface(Context context, int chunkX, int chunkZ) {
         Region region = cachedRegion(context, chunkX, chunkZ);
         if (region == null) {
@@ -402,7 +444,6 @@ public final class CityShiftField {
             + Math.floorMod(chunkX, REGION_SIDE)]);
     }
 
-    /** Build-time values retained by chunkdebug. */
     public record DebugCell(boolean lockedSource,
                             int roleType,
                             int roleLevel,
@@ -425,7 +466,6 @@ public final class CityShiftField {
                             double finalShift) {
     }
 
-    /** Return the published cell values used by chunkdebug. */
     public static DebugCell debugCell(Context context, int chunkX, int chunkZ) {
         Region region = cachedRegion(context, chunkX, chunkZ);
         if (region == null) {
@@ -458,7 +498,6 @@ public final class CityShiftField {
             region.shift[index]);
     }
 
-    /** Return a published shift without starting a field build. */
     public static double cachedShiftAtChunk(Context context, int chunkX, int chunkZ) {
         Region region = cachedRegion(context, chunkX, chunkZ);
         if (region == null) {
@@ -468,7 +507,12 @@ public final class CityShiftField {
             + Math.floorMod(chunkX, REGION_SIDE)];
     }
 
-    /** Check published field coverage for a Blender region. */
+    public static Double publishedShiftAtChunk(Context context, int chunkX, int chunkZ) {
+        Region region = cachedRegion(context, chunkX, chunkZ);
+        return region == null ? null : (double) region.shift[Math.floorMod(chunkZ, REGION_SIDE) * REGION_SIDE
+            + Math.floorMod(chunkX, REGION_SIDE)];
+    }
+
     public static boolean hasCachedPositiveShiftNear(Context context,
                                                       int chunkX,
                                                       int chunkZ,
@@ -494,10 +538,52 @@ public final class CityShiftField {
         RegionKey key = new RegionKey(context.provider(), context.dimension(),
             Math.floorDiv(chunkX, REGION_SIDE), Math.floorDiv(chunkZ, REGION_SIDE),
             context.profile().GROUNDLEVEL, context.settings().version());
-        return CACHE.get(key);
+        Region cached = CACHE.get(key);
+        if (cached == null && org.admany.lc2h.worldgen.Determinism.ON) {
+            cached = exactRegion(context, Math.floorDiv(chunkX, REGION_SIDE), Math.floorDiv(chunkZ, REGION_SIDE));
+        }
+        return cached;
     }
 
-    /** Apply the config-screen blend shape without restarting the server. */
+    private static Region exactRegion(Context context, int regionX, int regionZ) {
+        if (org.admany.lc2h.worldgen.Determinism.builderThread()) {
+            org.admany.lc2h.worldgen.Determinism.builderFallback();
+            return null;
+        }
+        RegionKey key = new RegionKey(context.provider(), context.dimension(), regionX, regionZ,
+            context.profile().GROUNDLEVEL, context.settings().version());
+        Region found = region(context, regionX, regionZ);
+        if (found != null) {
+            return found;
+        }
+        CompletableFuture<Region> flight = REGION_FLIGHTS.get(key);
+        if (flight != null) {
+            org.admany.lc2h.worldgen.Determinism.blockingRegion();
+            try {
+                Region built = flight.join();
+                if (built != null) {
+                    return built;
+                }
+            } catch (CompletionException | CancellationException ignored) {
+            }
+        }
+        Region cached = CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        org.admany.lc2h.worldgen.Determinism.inlineRegion();
+        long lifecycle = LIFECYCLE.get();
+        prepareRoleWindow(context, regionX, regionZ, lifecycle).join();
+        Region built = buildRegion(context, regionX, regionZ);
+        Region published = CACHE.putIfAbsent(key, built);
+        if (published == null) {
+            CACHE_ORDER.add(key);
+            trimRegions();
+            return built;
+        }
+        return published;
+    }
+
     public static void withBlendShape(int widthBlocks, double softness) {
         int width = Math.max(8, Math.min(MAX_HALO * 16, widthBlocks));
         double curve = Double.isFinite(softness)
@@ -517,6 +603,9 @@ public final class CityShiftField {
         return settings.describe()
             + ", regionsBuilt=" + built
             + ", regionHits=" + REGION_HITS.get()
+            + ", roleTileSide=" + ROLE_TILE_SIDE + ", prefetchChunks=" + PREFETCH_CHUNKS
+            + ", plannerThreads[shift=" + ASYNC_BUILD_THREADS + " roles=" + ROLE_BUILD_THREADS + "]"
+            + ", " + org.admany.lc2h.worldgen.lostcities.TerrainCityPredicate.diagnostics()
             + ", demandCells=" + DEMAND_CELLS.get()
             + ", positiveDemandCells=" + POSITIVE_DEMAND_CELLS.get()
             + ", maxDemand=" + MAX_DEMAND.get()
@@ -583,8 +672,39 @@ public final class CityShiftField {
         int side = REGION_SIDE + halo * 2;
         int originX = regionX * REGION_SIDE - halo;
         int originZ = regionZ * REGION_SIDE - halo;
-        RoleCache cache = ROLES.computeIfAbsent(context.provider(), ignored -> new RoleCache());
+        RoleCache cache = roleCache(context);
         return cache.prepare(context, originX, originZ, side, lifecycle);
+    }
+
+    private static Region memoRegion(Context context, int regionX, int regionZ) {
+        RegionMemo memo = REGION_MEMO.get();
+        IDimensionInfo provider = context.provider();
+        ResourceKey<Level> dimension = context.dimension();
+        int ground = context.profile().GROUNDLEVEL;
+        int version = context.settings().version();
+        if (memo.region != null
+            && memo.regionX == regionX
+            && memo.regionZ == regionZ
+            && memo.provider == provider
+            && memo.dimension == dimension
+            && memo.ground == ground
+            && memo.version == version
+            && memo.lifecycle == LIFECYCLE.get()) {
+            return memo.region;
+        }
+        long lifecycle = LIFECYCLE.get();
+        Region found = region(context, regionX, regionZ);
+        if (found != null) {
+            memo.provider = provider;
+            memo.dimension = dimension;
+            memo.regionX = regionX;
+            memo.regionZ = regionZ;
+            memo.ground = ground;
+            memo.version = version;
+            memo.lifecycle = lifecycle;
+            memo.region = found;
+        }
+        return found;
     }
 
     private static Region region(Context context, int regionX, int regionZ) {
@@ -618,13 +738,12 @@ public final class CityShiftField {
             ASYNC_SUBMITTED.incrementAndGet();
         } catch (RejectedExecutionException rejected) {
             ASYNC_REJECTED.incrementAndGet();
-            /* Keep the expensive pass off worldgen workers. Retry after queue
-             * pressure eases. */
-            ASYNC_RETRY_AFTER.put(key, System.nanoTime() + ASYNC_RETRY_DELAY_NANOS);
+
+            ASYNC_RETRY_AFTER.put(key, System.nanoTime() + QUEUE_RETRY_DELAY_NANOS);
             REGION_FLIGHTS.remove(key, created);
             created.completeExceptionally(rejected);
         }
-        /* Return the scalar fallback while the region is built. */
+
         return awaitRegion(created);
     }
 
@@ -663,7 +782,7 @@ public final class CityShiftField {
                     context, regionX, regionZ, key, created, lifecycle));
             } catch (RejectedExecutionException rejected) {
                 ASYNC_REJECTED.incrementAndGet();
-                failRegion(key, created, rejected);
+                failRegion(key, created, rejected, QUEUE_RETRY_DELAY_NANOS);
             }
         });
     }
@@ -691,7 +810,7 @@ public final class CityShiftField {
             if (elapsed > SLOW_BUILD_WARN_NANOS) {
                 LOGGER.warn("[LC2H] Shift field region {},{} took {} ms to build "
                         + "(coarse={} ms roles={} ms gradient={} ms finish={} ms; {}). "
-                        + "It ran on the bounded async shift builder pool; worldgen did not wait.",
+                        + "It ran on the async shift builder pool; dependent NOISE stages may still be waiting.",
                     regionX, regionZ, elapsed / 1_000_000L,
                     built.coarseNanos() / 1_000_000L,
                     built.roleNanos() / 1_000_000L,
@@ -719,8 +838,15 @@ public final class CityShiftField {
     private static void failRegion(RegionKey key,
                                    CompletableFuture<Region> created,
                                    Throwable failure) {
+        failRegion(key, created, failure, ASYNC_RETRY_DELAY_NANOS);
+    }
+
+    private static void failRegion(RegionKey key,
+                                   CompletableFuture<Region> created,
+                                   Throwable failure,
+                                   long retryDelayNanos) {
         ASYNC_FAILED.incrementAndGet();
-        ASYNC_RETRY_AFTER.put(key, System.nanoTime() + ASYNC_RETRY_DELAY_NANOS);
+        ASYNC_RETRY_AFTER.put(key, System.nanoTime() + retryDelayNanos);
         created.completeExceptionally(failure);
         REGION_FLIGHTS.remove(key, created);
     }
@@ -739,7 +865,7 @@ public final class CityShiftField {
         if (probe == null || (!probe.isCity() && probe.highwayLevel() < 0)) {
             return 0.0D;
         }
-        /* Use a resident height while the regional field is pending. */
+
         Integer cachedNatural = context.terrain().cachedChunkHeight(chunkX, chunkZ);
         if (cachedNatural == null) {
             REGION_FALLBACKS.incrementAndGet();
@@ -840,12 +966,10 @@ public final class CityShiftField {
                     + roleLevel(role) * LostCityTerrainFeature.FLOORHEIGHT;
                 int natural = naturalHeight(roleValue);
                 if (natural == Integer.MIN_VALUE) {
-                    // A cached role can arrive before its height. Sample it now.
                     HEIGHT_SAMPLES.incrementAndGet();
                     natural = context.terrain().chunkHeight(chunkX, chunkZ);
                 }
-                /* Keep exact heights for city sources so nearby ridges use the
-                 * real boundary instead of the coarse average. */
+
                 naturalSurface[index] = natural;
                 int demand = Math.max(0, Math.min(settings.maxShift(), natural - floor));
                 value[index] = demand;
@@ -861,11 +985,9 @@ public final class CityShiftField {
             }
         }
         long roleNanos = System.nanoTime() - phaseStarted;
-        /* Keep propagation distance separate from the visual fade distance. */
+
         float[] fadeDistance = nearestLockedDistance(locked, side, BLEND_WIDTH_BLOCKS);
 
-        /* Refresh the first non-city ring with exact heights before the
-         * gradient pass so narrow ridges are represented. */
         refineCityEdgeNaturalSurface(context, originX, originZ, side, locked, naturalSurface);
 
         phaseStarted = System.nanoTime();
@@ -879,8 +1001,7 @@ public final class CityShiftField {
         Arrays.fill(recoveryCandidate, Float.NEGATIVE_INFINITY);
         Arrays.fill(recoveryFloor, Integer.MIN_VALUE);
         Arrays.fill(recoveryNatural, Integer.MIN_VALUE);
-        // Recover zero-demand edge cells from their exact base height. This is
-        // limited to the configured blend radius.
+
         if (recoverSharpCityEdges(context, originX, originZ, side, value, sourceDemand,
             sourceDistance, sourceFloor, locked, step, settings, recoveryCandidate,
             recoveryFloor, recoveryNatural, recoveryFlags)) {
@@ -966,7 +1087,6 @@ public final class CityShiftField {
     }
 
     private static void yieldToWorldgen() {
-        /* Avoid waiting on Lost Cities locks while sampling a field. */
         if (LostCitiesGenerationLocks.activeHolders() > 0) {
             Thread.yield();
         }
@@ -990,10 +1110,11 @@ public final class CityShiftField {
         if (BLEND_WIDTH_BLOCKS <= 0) {
             return false;
         }
-        // The first ring seeds the existing gradient pass; do not sample the
-        // whole skirt at full resolution.
+
         int radius = 1;
         boolean changed = false;
+        RegionIntMemo rawFloors = new RegionIntMemo(originX, originZ, side,
+            (chunkX, chunkZ) -> rawCityFloor(context, chunkX, chunkZ));
         for (int z = 0; z < side; z++) {
             for (int x = 0; x < side; x++) {
                 int index = z * side + x;
@@ -1003,7 +1124,7 @@ public final class CityShiftField {
                     && hasUnlockedNeighbour(locked, x, z, side);
                 boolean exactReceiverEdge = !locked[index]
                     && (hasLockedNeighbour(locked, x, z, side)
-                        || hasRawCityNeighbour(context, originX, originZ, x, z, side));
+                        || hasRawCityNeighbour(rawFloors, originX, originZ, x, z, side));
                 if (zeroDemandCityEdge) {
                     recoveryFlags[index] |= 1;
                 }
@@ -1042,7 +1163,7 @@ public final class CityShiftField {
                         int neighbour = nz * side + nx;
                         int floor = sourceFloor[neighbour];
                         if (floor == Integer.MIN_VALUE) {
-                            floor = rawCityFloor(context, originX + nx, originZ + nz);
+                            floor = rawFloors.getOrDefault(originX + nx, originZ + nz, Integer.MIN_VALUE);
                         }
                         if (floor == Integer.MIN_VALUE) {
                             continue;
@@ -1146,38 +1267,10 @@ public final class CityShiftField {
     private static float[] nearestLockedDistance(boolean[] locked,
                                                   int side,
                                                   int maxDistanceBlocks) {
-        float[] distance = new float[locked.length];
-        Arrays.fill(distance, Float.POSITIVE_INFINITY);
-        int radius = Math.max(1, (int) Math.ceil(maxDistanceBlocks / 16.0D));
-        for (int z = 0; z < side; z++) {
-            for (int x = 0; x < side; x++) {
-                int index = z * side + x;
-                if (locked[index]) {
-                    distance[index] = 0.0F;
-                    continue;
-                }
-                float best = Float.POSITIVE_INFINITY;
-                for (int dz = -radius; dz <= radius; dz++) {
-                    for (int dx = -radius; dx <= radius; dx++) {
-                        int nx = x + dx;
-                        int nz = z + dz;
-                        if (nx < 0 || nz < 0 || nx >= side || nz >= side
-                            || !locked[nz * side + nx]) {
-                            continue;
-                        }
-                        float candidate = (float) (16.0D * Math.hypot(dx, dz));
-                        if (candidate <= maxDistanceBlocks + 1.0E-4F) {
-                            best = Math.min(best, candidate);
-                        }
-                    }
-                }
-                distance[index] = best;
-            }
-        }
-        return distance;
+        return CityEdgeDistances.calculate(locked, side, maxDistanceBlocks);
     }
 
-    private static boolean hasRawCityNeighbour(Context context,
+    private static boolean hasRawCityNeighbour(RegionIntMemo rawFloors,
                                                 int originX,
                                                 int originZ,
                                                 int x,
@@ -1191,7 +1284,7 @@ public final class CityShiftField {
                 int nx = x + dx;
                 int nz = z + dz;
                 if (nx >= 0 && nz >= 0 && nx < side && nz < side
-                    && rawCityFloor(context, originX + nx, originZ + nz)
+                    && rawFloors.getOrDefault(originX + nx, originZ + nz, Integer.MIN_VALUE)
                         != Integer.MIN_VALUE) {
                     return true;
                 }
@@ -1204,23 +1297,22 @@ public final class CityShiftField {
         if (context == null) {
             return Integer.MIN_VALUE;
         }
-        try {
-            ChunkCoord coord = new ChunkCoord(context.dimension(), chunkX, chunkZ);
-            if (!rawCityPredicate(context, coord)) {
-                return Integer.MIN_VALUE;
-            }
-            ChunkRoleProbe.Probe stable = ChunkRoleProbe.peekStableTerrainProbe(
-                context.provider(), context.dimension(), chunkX, chunkZ);
-            int level = stable != null ? stable.cityLevel() : 0;
-            return context.profile().GROUNDLEVEL
-                + level * LostCityTerrainFeature.FLOORHEIGHT;
-        } catch (Throwable ignored) {
+        ChunkCoord coord = new ChunkCoord(context.dimension(), chunkX, chunkZ);
+        if (!rawCityPredicate(context, coord, true)) {
             return Integer.MIN_VALUE;
         }
+        ChunkRoleProbe.Probe stable = ChunkRoleProbe.peekStableTerrainProbe(
+            context.provider(), context.dimension(), chunkX, chunkZ);
+        int level = stable != null ? stable.cityLevel() : 0;
+        return context.profile().GROUNDLEVEL
+            + level * LostCityTerrainFeature.FLOORHEIGHT;
     }
 
-    /** Resolve the raw Lost Cities city predicate for the field. */
     private static boolean rawCityPredicate(Context context, ChunkCoord coord) {
+        return rawCityPredicate(context, coord, false);
+    }
+
+    private static boolean rawCityPredicate(Context context, ChunkCoord coord, boolean propagateFailure) {
         if (context == null || coord == null) {
             return false;
         }
@@ -1246,7 +1338,10 @@ public final class CityShiftField {
                 RAW_CITY_FACTOR_FALLBACKS.incrementAndGet();
             }
             return factorCity;
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            if (propagateFailure) {
+                throw new IllegalStateException("City predicate unavailable", failure);
+            }
             return false;
         }
     }
@@ -1325,8 +1420,7 @@ public final class CityShiftField {
             for (int z = start; z != end; z += delta) {
                 for (int x = start; x != end; x += delta) {
                     int i = z * side + x;
-                    /* Source demand is a lower bound. Let the envelope raise a
-                     * neighbouring source without lowering its own demand. */
+
                     float best = value[i];
                     float bestDemand = sourceDemand[i];
                     for (int dz = -1; dz <= 1; dz++) {
@@ -1356,8 +1450,7 @@ public final class CityShiftField {
                             }
                             float mean = 0.5F * (step[i] + step[n]);
                             float cost = (dx != 0 && dz != 0) ? (float) (mean * SQRT2) : mean;
-                            /* Propagate the allowed surface through the
-                             * height difference between neighbouring cells. */
+
                             float receiverRise = naturalSurface[i] - naturalSurface[n];
                             float candidate = value[n] + receiverRise - cost;
                             if (candidate > best + epsilon) {
@@ -1471,8 +1564,15 @@ public final class CityShiftField {
         return roleValue(ROLE_NONE, Integer.MIN_VALUE);
     }
 
+    private static RoleCache roleCache(Context context) {
+        RoleCache existing = ROLES.get(context.provider());
+        return existing != null
+            ? existing
+            : ROLES.computeIfAbsent(context.provider(), ignored -> new RoleCache());
+    }
+
     private static long packedRole(Context context, int chunkX, int chunkZ) {
-        RoleCache cache = ROLES.computeIfAbsent(context.provider(), ignored -> new RoleCache());
+        RoleCache cache = roleCache(context);
         return cache.getOrCompute(context, chunkX, chunkZ);
     }
 
@@ -1481,15 +1581,10 @@ public final class CityShiftField {
         IDimensionInfo provider = context.provider();
         ChunkCoord coord = new ChunkCoord(context.dimension(), chunkX, chunkZ);
         try {
-            // Lost Cities' void predicate is a real heightmap lookup only for
-            // floating profiles. Normal terrain can skip it completely.
             if (profile.isFloating() && BuildingInfo.isVoidChunk(coord, provider)) {
                 return noRoleValue();
             }
 
-        /* Reuse the immutable role from the density lattice when it is ready.
-         * The async field handles terrain only. Roads and rails stay on the
-         * Lost Cities placement path to avoid route-cache lock cycles. */
             ChunkRoleProbe.Probe stable = ChunkRoleProbe.peekStableTerrainProbe(
                 provider, context.dimension(), chunkX, chunkZ);
             if (stable == null && Boolean.TRUE.equals(ROLE_TILE_BUILD_CONTEXT.get())) {
@@ -1501,19 +1596,15 @@ public final class CityShiftField {
                 STABLE_ROLE_HITS.incrementAndGet();
                 city = stable.isCity();
             } else {
-                /* Use the raw Lost Cities predicate when the stable role cache
-                 * has no entry. */
                 STABLE_ROLE_FALLBACKS.incrementAndGet();
                 city = rawCityPredicate(context, coord);
             }
             int naturalHeight = Integer.MIN_VALUE;
             if (city) {
-                /* Keep cold height lookups on the regional builder. */
                 naturalHeight = roleHeight(context, chunkX, chunkZ);
                 boolean elevated = naturalHeight
                     >= profile.GROUNDLEVEL + MountainCityReservationPlanner.MIN_RISE;
-                /* Do not start a reservation build from the role cache. Use a
-                 * published reservation when one is available. */
+
                 if (elevated
                     && MountainCityReservationPlanner.peekRemovesBuildingCell(
                         provider, coord, profile)) {
@@ -1524,24 +1615,19 @@ public final class CityShiftField {
                 return noRoleValue();
             }
 
-            // Sphere border checks are only needed for city cells.
             if ((profile.isSpace() || profile.isSpheres())
                 && (CitySphere.onCitySphereBorder(coord, provider)
                 || CitySphere.hasMonorailStation(coord, provider))) {
                 return noRoleValue();
             }
             if (city) {
-                /* Use the cached level when available. For a cold role, query
-                 * the profile's floor band without rebuilding the full field. */
                 int level = stable != null
                     ? stable.cityLevel()
                     : cityLevelForColdRole(context, coord, naturalHeight);
                 return roleValue(packRole(ROLE_CITY, level), naturalHeight);
             }
 
-            // Defensive fallback if the role predicate changes.
             return noRoleValue();
-
         } catch (Throwable ignored) {
             return noRoleValue();
         }
@@ -1559,7 +1645,6 @@ public final class CityShiftField {
         return 8;
     }
 
-    /** Resolve a cold role's Lost Cities floor band. */
     private static int cityLevelForColdRole(Context context,
                                             ChunkCoord coord,
                                             int naturalHeight) {
@@ -1576,8 +1661,6 @@ public final class CityShiftField {
     }
 
     private static int roleHeight(Context context, int chunkX, int chunkZ) {
-        /* City demand uses the exact natural height. This method runs only on
-         * the regional builder and reuses the height sampler cache. */
         HEIGHT_SAMPLES.incrementAndGet();
         return context.terrain().chunkHeight(chunkX, chunkZ);
     }
@@ -1715,6 +1798,10 @@ public final class CityShiftField {
             if (cached != 0L) {
                 return normalizeCachedRole(context, chunkX, chunkZ, cached);
             }
+            if (org.admany.lc2h.worldgen.Determinism.ON) {
+                long resolved = computePackedRole(context, chunkX, chunkZ);
+                return resolved == 0L ? noRoleValue() : resolved;
+            }
             if (!Boolean.TRUE.equals(ROLE_TILE_BUILD_CONTEXT.get()) && !tile.built) {
                 ROLE_DUPLICATE_SUPPRESSED.incrementAndGet();
                 return noRoleValue();
@@ -1730,8 +1817,7 @@ public final class CityShiftField {
                     }
                 } catch (CompletionException | CancellationException ignored) {
                 }
-                /* Another region owns this cell. Reuse its eventual result
-                 * instead of entering Lost Cities a second time. */
+
                 ROLE_DUPLICATE_SUPPRESSED.incrementAndGet();
                 return noRoleValue();
             }
@@ -1740,8 +1826,7 @@ public final class CityShiftField {
                 if (resolved == 0L) {
                     resolved = noRoleValue();
                 }
-                /* Store the height with the role so overlapping regions can
-                 * reuse the same sample. */
+
                 if (tile.values.compareAndSet(index, 0L, resolved)) {
                     ROLE_CACHE_PUBLISHES.incrementAndGet();
                 }
@@ -1780,8 +1865,7 @@ public final class CityShiftField {
                     order.offer(oldest);
                     return;
                 }
-                /* A stale queue token must not evict a newer incarnation of
-                 * the same tile after a rapid window churn. */
+
                 tiles.remove(oldest.key(), oldest.tile());
             }
         }
@@ -1790,7 +1874,6 @@ public final class CityShiftField {
     private record RoleTileToken(long key, RoleTile tile) {
     }
 
-    /** Keep overlapping role queries single-flight per cell. */
     private static final class RoleTile {
         private final AtomicLongArray values =
             new AtomicLongArray(ROLE_TILE_SIDE * ROLE_TILE_SIDE);
@@ -1840,26 +1923,6 @@ public final class CityShiftField {
             return replace(enabled, now.slopeFlat, now.slopeSteep, now.maxShift, now.reliefStrength);
         }
 
-        public static ShiftSettings withSlopes(double flat, double steep) {
-            ShiftSettings now = CURRENT;
-            double clampedFlat = Mth.clamp(flat, 0.10D, 1.0D);
-            return replace(now.enabled, clampedFlat,
-                Mth.clamp(Math.max(steep, clampedFlat), 0.15D, 2.0D),
-                now.maxShift, now.reliefStrength);
-        }
-
-        public static ShiftSettings withMaxShift(int maxShift) {
-            ShiftSettings now = CURRENT;
-            return replace(now.enabled, now.slopeFlat, now.slopeSteep,
-                Math.max(16, Math.min(256, maxShift)), now.reliefStrength);
-        }
-
-        public static ShiftSettings withReliefStrength(double strength) {
-            ShiftSettings now = CURRENT;
-            return replace(now.enabled, now.slopeFlat, now.slopeSteep, now.maxShift,
-                Mth.clamp(strength, 0.0D, 1.0D));
-        }
-
         private static ShiftSettings replace(boolean enabled, double slopeFlat, double slopeSteep,
                                              int maxShift, double reliefStrength) {
             ShiftSettings versioned = new ShiftSettings(enabled, slopeFlat, slopeSteep,
@@ -1880,12 +1943,7 @@ public final class CityShiftField {
             return slopeForErosion(erosion) * 16.0D;
         }
 
-        public double minLatticeStep() {
-            return slopeFlat * 16.0D;
-        }
-
         public int halo() {
-            /* Cover the blend radius plus interpolation guard cells. */
             int influenceChunks = (int) Math.ceil(BLEND_WIDTH_BLOCKS / 16.0D);
             return Math.min(MAX_HALO, Math.max(4, influenceChunks + 2));
         }
@@ -1939,7 +1997,6 @@ public final class CityShiftField {
     }
 
     private static final class RegionKey {
-
         private final IDimensionInfo provider;
         private final ResourceKey<Level> dimension;
         private final int regionX;

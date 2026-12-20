@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class ChunkShadowMutationPlan {
-
     private static final long DEFAULT_PLAN_AGE_MS = Math.max(5_000L,
         Long.getLong("lc2h.shadowApply.default_plan_age_ms", 120_000L));
 
@@ -91,12 +90,6 @@ public final class ChunkShadowMutationPlan {
         return expiresAtMs > 0L && now >= expiresAtMs;
     }
 
-    /**
-     * Captured tree replays are deliberately applied as independently bounded
-     * chunk plans.  Their source transaction is useful for tracing, but it
-     * must not turn an entire cross-chunk tree into one main-thread write
-     * burst.
-     */
     public ChunkShadowMutationPlan withoutTransaction() {
         if (transactionId == 0L) {
             return this;
@@ -106,11 +99,6 @@ public final class ChunkShadowMutationPlan {
         );
     }
 
-    /**
-     * Return a bounded immutable slice while retaining the original plan
-     * metadata. This is used only at safe replay boundaries. Normal Lost
-     * Cities mutation transactions remain intact.
-     */
     public ChunkShadowMutationPlan slice(int offset, int maximumEntries) {
         if (offset < 0 || maximumEntries <= 0 || offset >= entries.length) {
             throw new IllegalArgumentException("Invalid shadow mutation slice");

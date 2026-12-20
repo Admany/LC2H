@@ -14,9 +14,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public class MixinLostCityTerrainFeatureTodoTreeSafety {
-
     @Inject(
-        method = "lambda$handleTodo$10",
+        method = "lambda$handleTodo$10(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/SaplingBlock;Lnet/minecraft/util/RandomSource;Lnet/minecraft/server/level/ServerLevel;)V",
         at = @At("HEAD"),
         cancellable = true,
         require = 0,

@@ -19,7 +19,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Tools.class)
 public class MixinToolsGrassFix {
-
     private static BlockState lc2h$grassState() {
         net.minecraft.world.level.block.Block block = ForgeRegistries.BLOCKS.getValue(new ResourceLocation("minecraft", "grass"));
         if (block == null || block == Blocks.AIR) {

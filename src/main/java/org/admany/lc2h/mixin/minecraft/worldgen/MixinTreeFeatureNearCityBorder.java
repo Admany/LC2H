@@ -22,7 +22,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(TreeFeature.class)
 public class MixinTreeFeatureNearCityBorder {
-
     @Unique
     private static final int LC2H_BOP_CAPTURE_RADIUS_BLOCKS = 48;
 
@@ -36,6 +35,10 @@ public class MixinTreeFeatureNearCityBorder {
         FeaturePlaceContext<TreeConfiguration> context,
         CallbackInfoReturnable<Boolean> cir
     ) {
+        if (org.admany.lc2h.compat.seedgen.SeedGenerationCompat.isSyntheticWorld(context.level())) {
+            org.admany.lc2h.compat.seedgen.SeedGenerationCompat.syntheticTree();
+            return;
+        }
         DeferredTreeCaptureContext.clear();
         if (DeferredTreeQueue.isReplaying()) {
             return;
@@ -88,11 +91,8 @@ public class MixinTreeFeatureNearCityBorder {
             }
             return;
         }
-
-        // PASS_THROUGH intentionally leaves vanilla generation untouched.
     }
 
-    /** Estimate the actual vanilla foliage footprint without consuming the feature's RNG. */
     @Unique
     private int lc2h$estimateTreeFootprint(FeaturePlaceContext<TreeConfiguration> context) {
         TreeConfiguration config = context.config();
@@ -115,8 +115,7 @@ public class MixinTreeFeatureNearCityBorder {
                 radius = Math.max(radius, config.foliagePlacer.foliageRadius(
                     RandomSource.create(seed + layer * 0x632BE59BD9B4E019L), layer));
             }
-            // Use the configured foliage radius. Add two blocks for branches
-            // and hanging leaves; TreeCapturePolicy applies the user multiplier.
+
             return Math.max(4, Math.min(64, radius + 2));
         } catch (Throwable ignored) {
             return 6;
@@ -128,6 +127,9 @@ public class MixinTreeFeatureNearCityBorder {
         FeaturePlaceContext<TreeConfiguration> context,
         CallbackInfoReturnable<Boolean> cir
     ) {
+        if (org.admany.lc2h.compat.seedgen.SeedGenerationCompat.isSyntheticWorld(context.level())) {
+            return;
+        }
         DeferredTreeCaptureContext.CapturedTree captured = DeferredTreeCaptureContext.finish();
         if (captured == null) {
             return;

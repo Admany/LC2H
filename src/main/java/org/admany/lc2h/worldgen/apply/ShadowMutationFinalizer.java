@@ -1,6 +1,5 @@
 package org.admany.lc2h.worldgen.apply;
 
-import mcjty.lostcities.varia.ChunkCoord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -26,12 +25,9 @@ import java.util.Comparator;
 import java.util.List;
 
 public final class ShadowMutationFinalizer {
-
     private static final int MAX_PLAN_RETRIES = Math.max(1, Integer.getInteger("lc2h.shadowApply.max_plan_retries", 6));
     private static final long MAX_PLAN_AGE_MS = Math.max(5_000L, Long.getLong("lc2h.shadowApply.max_plan_age_ms", 120_000L));
-    /* Neighbor propagation can resolve adjacent chunks through ServerLevel.
-     * Keep the replay path local by default.  Set this property only when a
-     * pack explicitly needs vanilla neighbor notifications during replay. */
+
     private static final boolean ENABLE_NEIGHBOR_UPDATES = Boolean.parseBoolean(
         System.getProperty("lc2h.shadowApply.neighborUpdates", "false"));
 
@@ -176,8 +172,6 @@ public final class ShadowMutationFinalizer {
             return List.of();
         }
         if (plan.kind() == ChunkShadowMutationPlan.MutationKind.TREE_CAPTURE && entries.length > 1) {
-            // Captured trees arrive as small plans. Stage buckets keep their
-            // order without sorting every slice.
             @SuppressWarnings("unchecked")
             List<IndexedEntry>[] buckets = new List[Stage.values().length];
             for (int i = 0; i < entries.length; i++) {
@@ -306,12 +300,10 @@ public final class ShadowMutationFinalizer {
                 return ApplyOutcome.rejected("chunk_unloaded");
             }
             int flags = normalizeApplyFlags(entry.flags(), entry.state(), entry.markTreePlacement());
-            // Remove a stale block entity before replacing its block state.
+
             clearExistingBlockEntity(level, chunk, pos);
             boolean changed = level.setBlock(pos, entry.state(), flags);
             if (!entry.state().hasBlockEntity()) {
-                // Remove directly from the pinned chunk to avoid neighbour
-                // lookups during the server tick.
                 chunk.removeBlockEntity(pos);
             }
             BlockState actualState = getLoadedChunk(level, pos) == null ? null : getLoadedChunk(level, pos).getBlockState(pos);
@@ -338,8 +330,7 @@ public final class ShadowMutationFinalizer {
                     actualState = chunk.getBlockState(pos);
                 }
             }
-            // Deferred replays bypass WorldGenRegion.setBlock; send their
-            // vegetation and orphan-leaf candidates through the same check.
+
             if (ChunkPostProcessor.isFloatingCandidate(actualState)) {
                 ChunkPostProcessor.queueFloatingCheck(level, pos);
             }
@@ -357,8 +348,6 @@ public final class ShadowMutationFinalizer {
             return;
         }
         try {
-            // The chunk is known to be loaded.  Keep this cleanup local and
-            // non-blocking rather than asking ServerLevel to resolve neighbours.
             chunk.removeBlockEntity(pos);
         } catch (Throwable ignored) {
         }
@@ -392,21 +381,12 @@ public final class ShadowMutationFinalizer {
     }
 
     private static int normalizeAttachmentFlags(int flags) {
-        // The destination is loaded already; skip neighbour propagation to
-        // avoid resolving another chunk from the server thread.
         return (flags | Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)
             & ~(Block.UPDATE_NEIGHBORS | Block.UPDATE_INVISIBLE);
     }
 
     private static int normalizeApplyFlags(int flags, BlockState state, boolean capturedTreePlacement) {
         if (capturedTreePlacement) {
-            // Deferred trees are replayed only after their destination chunks
-            // are already loaded.  Calling UPDATE_NEIGHBORS here makes a large
-            // BOP tree synchronously walk Minecraft's neighbour updater, which
-            // can request chunks and stall the integrated server for seconds.
-            // Support-sensitive decorations are validated above and get the
-            // known-shape flag. Logs and leaves need neither a redstone cascade nor
-            // a cross-chunk update while being restored.
             return (flags | Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)
                 & ~(Block.UPDATE_NEIGHBORS | Block.UPDATE_INVISIBLE);
         }

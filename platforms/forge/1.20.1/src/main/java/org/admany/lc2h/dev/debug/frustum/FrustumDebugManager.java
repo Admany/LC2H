@@ -14,7 +14,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class FrustumDebugManager {
-
     private static final Map<UUID, FrustumDebugState> STATES = new ConcurrentHashMap<>();
 
     private FrustumDebugManager() {

@@ -1,7 +1,7 @@
 package org.admany.lc2h.worldgen.lostcities;
 
 public final class LostCityGenerationHotPath {
-    private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
+    private static final ThreadLocal<Integer> DEPTH = org.admany.lc2h.util.FastThreadLocal.withInitial(() -> 0);
 
     private LostCityGenerationHotPath() {
     }

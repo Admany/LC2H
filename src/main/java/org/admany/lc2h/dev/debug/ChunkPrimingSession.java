@@ -279,9 +279,6 @@ final class ChunkPrimingSession implements AutoCloseable {
             ChunkPos pos = pendingChunk.pos();
             ServerChunkCacheInvoker cache = (ServerChunkCacheInvoker) (Object) level.getChunkSource();
             if (EXPLICIT_PARITY_TICKETS && pendingChunk.queueTicketAdd()) {
-                // DistanceManager is owned by the server thread.  Queue the
-                // optional diagnostic ticket there rather than mutating it
-                // from the request worker.
                 level.getServer().execute(() -> {
                     if (!closed && !pendingChunk.ticketAdded()) {
                         try {
@@ -294,10 +291,6 @@ final class ChunkPrimingSession implements AutoCloseable {
                 });
             }
 
-            // Queue the private vanilla graph mutation on the server thread,
-            // but never wait for it there.  Calling this method directly from
-            // a worker corrupts DistanceManager, while the public wrapper can
-            // enter Minecraft's managed blocking path on the server thread.
             CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>> future = new CompletableFuture<>();
             pendingChunk.markRequestQueued(future);
             level.getServer().execute(() -> {
@@ -797,5 +790,4 @@ final class ChunkPrimingSession implements AutoCloseable {
             futureCompletedAtMs = System.currentTimeMillis();
         }
     }
-
 }

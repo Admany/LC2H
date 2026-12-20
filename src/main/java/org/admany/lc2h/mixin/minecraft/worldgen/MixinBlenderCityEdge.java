@@ -14,7 +14,7 @@ import org.admany.lc2h.config.ConfigManager;
 import org.admany.lc2h.util.server.DimensionInfoAccessor;
 import org.admany.lc2h.util.chunk.ChunkPostProcessor;
 import org.admany.lc2h.worldgen.terrain.CityDensityTransform;
-import org.admany.lc2h.worldgen.terrain.CityDensityShiftField;
+import org.admany.lc2h.worldgen.terrain.CityBlendTarget;
 import org.admany.lc2h.worldgen.terrain.MountainCityBlendDiagnostics;
 import org.admany.lc2h.worldgen.terrain.CityShiftField;
 import org.admany.lc2h.worldgen.terrain.NaturalHeightSampler;
@@ -28,19 +28,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Arrays;
 
-/** Applies the Lost Cities terrain adjustment to Minecraft's Blender. */
 @Mixin(Blender.class)
 public abstract class MixinBlenderCityEdge implements CityDensityTransform {
-
     @Shadow @Final private Long2ObjectOpenHashMap<BlendingData> heightAndBiomeBlendingData;
     @Shadow @Final private Long2ObjectOpenHashMap<BlendingData> densityBlendingData;
 
-    /* NoiseChunk interpolates cell corners. Keep the cell-constant variant for
-     * comparison runs. */
     private static final boolean CHUNK_CONSTANT_SHIFT = Boolean.parseBoolean(
         System.getProperty("lc2h.terrain.shift.chunkConstant", "false"));
 
-    /** Add a bounded surface adjustment without changing NoiseChunk's Y context. */
     private static final boolean DENSITY_OFFSET_MODE = Boolean.parseBoolean(
         System.getProperty("lc2h.terrain.shift.densityOffset", "false"));
     private static final double DENSITY_OFFSET_SCALE = readDensityOffsetScale();
@@ -52,6 +47,12 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
     @Unique
     private CityShiftField.Context lc2h$context;
 
+    @Unique
+    private long lc2h$lastShiftKey;
+    @Unique
+    private double lc2h$lastShiftValue;
+    @Unique
+    private boolean lc2h$lastShiftValid;
     @Unique
     private long[] lc2h$sampleKeys;
     @Unique
@@ -102,7 +103,8 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
             return;
         }
 
-        ChunkPos center = region.getCenter();
+        CityBlendTarget.Target target = CityBlendTarget.current();
+        ChunkPos center = target == null ? region.getCenter() : new ChunkPos(target.chunkX(), target.chunkZ());
         MountainCityBlendDiagnostics.blenderSeen(provider.getType(), center.x, center.z);
         double centreShift = 0.0D;
         for (int dz = -1; dz <= 1; dz++) {
@@ -111,7 +113,7 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
                     CityShiftField.shiftAtChunk(context, center.x + dx, center.z + dz));
             }
         }
-        // Check the cached halo around the Blender owner chunk.
+
         boolean cachedInfluence = CityShiftField.hasCachedPositiveShiftNear(
             context, center.x, center.z, context.settings().halo() + 1);
         if (centreShift <= 0.0D && !cachedInfluence) {
@@ -142,7 +144,7 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
         MountainCityBlendDiagnostics.applied(provider.getType(), center.x, center.z,
             state.lc2h$verticalDensityShift((center.x << 4) + 8, (center.z << 4) + 8));
         MountainCityBlendDiagnostics.blenderApplied(provider.getType(), center.x, center.z);
-        // Queue the owner for the final surface pass.
+
         ChunkPostProcessor.noteGeneratedChunk(provider.getType(), center.x, center.z);
         cir.setReturnValue(blender);
     }
@@ -170,22 +172,22 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
         MountainCityBlendDiagnostics.densityPositiveShift();
         MountainCityBlendDiagnostics.densityInput(input);
         int nativeSurface = this.lc2h$nativeSurface(context.blockX(), context.blockZ());
-        // Use resident heights only; do not load a cold chunk here.
+
         boolean surfaceKnown = nativeSurface != Integer.MIN_VALUE;
         if (!surfaceKnown) {
             MountainCityBlendDiagnostics.densitySurfaceFallback();
             return;
         }
-        // Apply the shift only near the native surface.
+
         int depthBelowSurface = nativeSurface - context.blockY();
         if (depthBelowSurface < 0 || depthBelowSurface >= DENSITY_OFFSET_VERTICAL_BAND) {
             MountainCityBlendDiagnostics.densityDepthReject();
             return;
         }
-        // Leave deep solid and air regions unchanged.
+
         double band = DENSITY_OFFSET_INPUT_BAND;
         double blendedDensity = cir.getReturnValueD();
-        // Keep the air side of the density function unchanged.
+
         double gate = band <= 0.0D ? (blendedDensity > 0.0D ? 1.0D : 0.0D)
             : (blendedDensity > 0.0D ? Math.max(0.0D, 1.0D - blendedDensity / band) : 0.0D);
         gate *= 1.0D - (double) depthBelowSurface / DENSITY_OFFSET_VERTICAL_BAND;
@@ -193,6 +195,12 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
             MountainCityBlendDiagnostics.densityShifted(shift);
         }
         cir.setReturnValue(blendedDensity - shift * DENSITY_OFFSET_SCALE * gate);
+    }
+
+    @Override
+    public boolean lc2h$isNativeShiftModelable() {
+        return this.lc2h$active && !DENSITY_OFFSET_MODE && this.heightAndBiomeBlendingData.isEmpty()
+            && this.densityBlendingData.isEmpty();
     }
 
     @Override
@@ -211,9 +219,16 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
             return 0.0D;
         }
         long key = (((long) blockX) << 32) ^ (blockZ & 0xffffffffL);
+        if (this.lc2h$lastShiftKey == key && this.lc2h$lastShiftValid) {
+            return this.lc2h$lastShiftValue;
+        }
         int sampleIndex = lc2h$sampleIndex(key, this.lc2h$sampleKeys.length);
         if (this.lc2h$sampleKeys[sampleIndex] == key) {
-            return this.lc2h$sampleValues[sampleIndex];
+            double hit = this.lc2h$sampleValues[sampleIndex];
+            this.lc2h$lastShiftKey = key;
+            this.lc2h$lastShiftValue = hit;
+            this.lc2h$lastShiftValid = true;
+            return hit;
         }
         double shift = CHUNK_CONSTANT_SHIFT
             ? CityShiftField.shiftAtChunk(this.lc2h$context,
@@ -221,6 +236,9 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
             : CityShiftField.sample(this.lc2h$context, blockX, blockZ);
         this.lc2h$sampleValues[sampleIndex] = shift;
         this.lc2h$sampleKeys[sampleIndex] = key;
+        this.lc2h$lastShiftKey = key;
+        this.lc2h$lastShiftValue = shift;
+        this.lc2h$lastShiftValid = true;
         return shift;
     }
 
@@ -241,8 +259,7 @@ public abstract class MixinBlenderCityEdge implements CityDensityTransform {
         if (this.lc2h$surfaceKeys[sampleIndex] == key) {
             return this.lc2h$surfaceValues[sampleIndex];
         }
-        // Use the resident surface for the depth gate; the lattice can miss a
-        // one-sided mountain.
+
         Integer cached = this.lc2h$context == null ? null
             : this.lc2h$context.terrain().cachedChunkHeight(chunkX, chunkZ);
         int surface = cached == null ? Integer.MIN_VALUE : cached;

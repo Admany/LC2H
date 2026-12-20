@@ -15,7 +15,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
+import org.admany.lc2h.util.runtime.Lc2hRuntimeModes;
 import org.admany.lc2h.util.ResourceLocations;
 import org.admany.lc2h.worldgen.apply.ShadowBlockMutationApplier;
 import org.admany.lc2h.worldgen.lostcities.DeferredTreeQueue;
@@ -59,7 +59,7 @@ public final class WorldParityAutoRunner {
     private static final int SAMPLES = Math.max(1, Integer.getInteger("lc2h.worldparity.samples", 64));
     private static final String DIMENSIONS = System.getProperty("lc2h.worldparity.dimensions", "minecraft:overworld").trim();
     private static final String CENTERS = System.getProperty("lc2h.worldparity.centers", "0,0;-3,0").trim();
-    /** Optional absolute chunk coordinates to export in addition to the center matrix. */
+
     private static final String TARGETS = System.getProperty("lc2h.worldparity.targets", "").trim();
     private static final String PROFILES = System.getProperty("lc2h.worldparity.profiles", "").trim();
     private static final String ROLE = System.getProperty("lc2h.worldparity.role", Lc2hRuntimeModes.baselineMode() ? "baseline" : "test").trim().toLowerCase();
@@ -203,7 +203,6 @@ public final class WorldParityAutoRunner {
         return new ActiveRun(server, lines, targets, pendingDimensions, centers, null);
     }
 
-    /** Find elevated city cells for the server-side A/B report. */
     private static void appendRoleScan(ArrayList<String> lines, ExportTarget target) {
         if (target == null || target.level() == null || target.provider() == null) {
             return;
@@ -226,7 +225,7 @@ public final class WorldParityAutoRunner {
                 int chunkX = centerX + dx;
                 int chunkZ = centerZ + dz;
                 scanned++;
-                // Keep the city probe separate from the terrain build.
+
                 ChunkRoleProbe.Probe probe = ChunkRoleProbe.getStableTerrainProbe(
                     target.provider(), target.level().dimension(), chunkX, chunkZ);
                 if (!probe.isCity()) {
@@ -778,7 +777,7 @@ public final class WorldParityAutoRunner {
                         coords.add(new ChunkPos(chunkX, chunkZ));
                     }
                 }
-                // Prime requested coordinates as well as the matrix.
+
                 for (int[] direct : parseTargetCoords()) {
                     ChunkPos directPos = new ChunkPos(direct[0], direct[1]);
                     if (!coords.contains(directPos)) {
@@ -850,7 +849,7 @@ public final class WorldParityAutoRunner {
             lines.add(prefix + " trees=" + DeferredTreeEventHandler.capturedTreeDiagnostics(target.level()));
             lines.add(prefix + " snow="
                 + org.admany.lc2h.util.chunk.ChunkPostProcessor.snowDiagnostics());
-            // Include generation-time decisions alongside the heightmaps.
+
             lines.add(prefix + " terrainBlend="
                 + org.admany.lc2h.worldgen.terrain.MountainCityBlendDiagnostics.diagnostics());
             lines.add(prefix + " shiftField="
@@ -885,7 +884,7 @@ public final class WorldParityAutoRunner {
                     + " window=" + shiftMinX + "," + shiftMinZ
                     + "->" + shiftMaxX + "," + shiftMaxZ);
             }
-            // Include per-coordinate probes for edge comparisons.
+
             if (("post-prime".equals(stage) || "pre-export-settled".equals(stage))
                 && target.exportCoords() != null) {
                 for (ChunkCoord coord : target.exportCoords()) {
@@ -895,7 +894,7 @@ public final class WorldParityAutoRunner {
                         target.level(), new net.minecraft.core.BlockPos(blockX, target.level().getMinBuildHeight(), blockZ))) {
                         lines.add(prefix + " terrainProbe chunk=" + coord.chunkX() + "," + coord.chunkZ() + " " + detail);
                     }
-                    // Add a compact role and shift map around each target.
+
                     if (shiftContext != null && shiftContext.settings().enabled()) {
                         for (int dz = -4; dz <= 4; dz++) {
                             StringBuilder row = new StringBuilder();

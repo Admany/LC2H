@@ -25,7 +25,6 @@ import java.util.function.Function;
 
 @Mixin(value = Highway.class, remap = false)
 public abstract class MixinHighwayThreadSafety {
-
     @Shadow @Final @Mutable
     private static Map<ChunkCoord, Integer> X_HIGHWAY_LEVEL_CACHE;
 
@@ -66,8 +65,6 @@ public abstract class MixinHighwayThreadSafety {
         }
         if (LostCitiesGuiPreviewGuard.shouldDefer(provider, profile, cp,
             "highway:" + String.valueOf(orientation))) {
-            // -1 is Lost Cities' no-highway value. Do not cache the preview
-            // fallback; a later frame can resolve the cell.
             cir.setReturnValue(-1);
         }
     }

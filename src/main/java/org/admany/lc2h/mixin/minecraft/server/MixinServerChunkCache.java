@@ -19,7 +19,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 @Mixin(ServerChunkCache.class)
 public class MixinServerChunkCache {
-
     private static final boolean DEBUG_CHUNK_FUTURES = Boolean.getBoolean("lc2h.debugChunkFutures");
     private static final boolean DEBUG_SYNC_CHUNK_WAITS =
         DEBUG_CHUNK_FUTURES || Boolean.getBoolean("lc2h.debugSyncChunkWaits");
@@ -80,7 +79,6 @@ public class MixinServerChunkCache {
         long startNanos = System.nanoTime();
         LC2H.LOGGER.debug("Chunk future requested for ({}, {}) @ {} (create={})", chunkX, chunkZ, status, create);
 
-        // This warns if the future is still not done after a short delay to pinpoint stuck coordinates.
         CompletableFuture.delayedExecutor(5, java.util.concurrent.TimeUnit.SECONDS).execute(() -> {
             if (!future.isDone()) {
                 LC2H.LOGGER.warn("Chunk future still pending after 5s for ({}, {}) @ {} (create={})", chunkX, chunkZ, status, create);

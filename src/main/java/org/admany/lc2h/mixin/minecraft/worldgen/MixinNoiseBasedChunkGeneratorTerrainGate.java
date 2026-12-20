@@ -18,6 +18,7 @@ import org.admany.lc2h.mixin.accessor.minecraft.StructureManagerAccessor;
 import org.admany.lc2h.mixin.accessor.minecraft.ChunkAccessNoiseChunkAccessor;
 import org.admany.lc2h.util.server.DimensionInfoAccessor;
 import org.admany.lc2h.worldgen.terrain.CityDensityTransform;
+import org.admany.lc2h.worldgen.terrain.CityBlendTarget;
 import org.admany.lc2h.worldgen.terrain.CityDensityTransformBinding;
 import org.admany.lc2h.worldgen.terrain.CityShiftField;
 import org.admany.lc2h.worldgen.terrain.MountainCityBlendDiagnostics;
@@ -32,10 +33,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
-/** Make the published city-shift plan a dependency of native noise. */
 @Mixin(NoiseBasedChunkGenerator.class)
 public abstract class MixinNoiseBasedChunkGeneratorTerrainGate {
-
     @Unique
     private static final ThreadLocal<Boolean> LC2H_BYPASS =
         ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -74,6 +73,8 @@ public abstract class MixinNoiseBasedChunkGeneratorTerrainGate {
                 MountainCityBlendDiagnostics.gateDecision(level.dimension(), targetChunkX, targetChunkZ, "NO_PROVIDER");
                 return;
             }
+            org.admany.lc2h.worldgen.lostcities.HighwayPlanningPrefetch.request(
+                provider, targetChunkX, targetChunkZ);
             LostCityProfile profile = provider.getProfile();
             NaturalHeightSampler.LevelSampler heights = NaturalHeightSampler.forLevel(level);
             CityShiftField.Context context = CityShiftField.context(provider, profile, heights);
@@ -85,17 +86,14 @@ public abstract class MixinNoiseBasedChunkGeneratorTerrainGate {
 
             CompletableFuture<Void> plan = CityShiftField.readyForChunk(
                 context, targetChunkX, targetChunkZ);
-            boolean distantWorldgen = DHCompat.isDistantWorldgenThread();
-            /* DH requires this future to complete synchronously. Rebuild the
-             * Blender after the field is ready so no pre-publication samples
-             * survive. */
+            boolean distantWorldgen = DHCompat.isDistantWorldgen(rawLevel);
+
             if (!plan.isDone() && distantWorldgen && !PlannerHotPath.shouldAvoidBlocking()) {
                 plan.join();
             }
             if (plan.isDone()) {
-                /* Blender.of(region) may have run before the field published.
-                 * Resolve it again before the native pass. */
-                Blender readyBlender = worldGenRegion == null ? blender : Blender.of(worldGenRegion);
+                Blender readyBlender = worldGenRegion == null ? blender : CityBlendTarget.with(
+                    targetChunkX, targetChunkZ, () -> Blender.of(worldGenRegion));
                 if (!lc2h$isActive(readyBlender)) {
                     MountainCityBlendDiagnostics.gateNoRegion();
                     MountainCityBlendDiagnostics.gateDecision(level.dimension(), targetChunkX, targetChunkZ, "NO_REGION");
@@ -121,8 +119,8 @@ public abstract class MixinNoiseBasedChunkGeneratorTerrainGate {
             cir.setReturnValue(plan.thenComposeAsync(ignored -> {
                 LC2H_BYPASS.set(Boolean.TRUE);
                 try {
-                    // Resolve Blender again after the field dependency completes.
-                    Blender readyBlender = worldGenRegion == null ? blender : Blender.of(worldGenRegion);
+                    Blender readyBlender = worldGenRegion == null ? blender : CityBlendTarget.with(
+                        targetChunkX, targetChunkZ, () -> Blender.of(worldGenRegion));
                     if (lc2h$isActive(readyBlender)) {
                         boolean rebound = lc2h$bindExistingNoiseChunk(chunk, readyBlender);
                         MountainCityBlendDiagnostics.gateResumed();
@@ -141,7 +139,6 @@ public abstract class MixinNoiseBasedChunkGeneratorTerrainGate {
             }, executor));
         } catch (Throwable ignored) {
             MountainCityBlendDiagnostics.gateFailure();
-            // If the Lost Cities context is unavailable, native noise remains authoritative.
         }
     }
 

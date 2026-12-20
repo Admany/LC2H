@@ -40,7 +40,7 @@ public class MixinWorldGenRegion {
                 return;
             }
             WorldGenRegion region = (WorldGenRegion)(Object)this;
-            // Do not let a late cross-chunk clear erase a protected tree block.
+
             if (state != null && state.isAir()
                 && ChunkPostProcessor.shouldPreventTreeAirOverwrite(region, pos, state)) {
                 cir.setReturnValue(false);
@@ -50,11 +50,7 @@ public class MixinWorldGenRegion {
                 cir.setReturnValue(false);
                 return;
             }
-            // WorldGenRegion only clears a block entity when the previous block state
-            // owned one. Structure/template NBT can outlive that state, leaving an
-            // invalid pending entity for air (or another ordinary block) to deserialize
-            // later. Clear only an existing pending tag, and only for this immediate
-            // local write. Captured and seam-owned writes above stay untouched.
+
             if (!state.hasBlockEntity() && region.ensureCanWrite(pos)) {
                 ChunkAccess chunk = region.getChunk(pos);
                 if (chunk.getBlockEntityNbt(pos) != null) {

@@ -37,7 +37,6 @@ public final class WorldGenScope {
         return id;
     }
 
-    /** Refreshes the persistent scope once the overworld and its seed exist. */
     public static void refreshServer(MinecraftServer server) {
         activeDiskScope = computeServerDiskScope(server, activeLifecycleId());
     }

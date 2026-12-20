@@ -1,11 +1,10 @@
 package org.admany.lc2h.compat;
 
 import net.minecraftforge.fml.ModList;
-import org.admany.lc2h.log.LCLogger;
+import org.admany.lc2h.util.log.LCLogger;
 import java.util.concurrent.ExecutorService;
 
 public class C2MECompat {
-
     private static boolean isLoaded = false;
     private static ExecutorService c2meExecutor = null;
 
@@ -35,15 +34,4 @@ public class C2MECompat {
         }
     }
 
-    public static boolean isCompatible() {
-        return true;
-    }
-
-    public static ExecutorService getExecutor() {
-        return c2meExecutor != null ? c2meExecutor : java.util.concurrent.ForkJoinPool.commonPool();
-    }
-
-    public static boolean isC2MELoaded() {
-        return isLoaded;
-    }
 }

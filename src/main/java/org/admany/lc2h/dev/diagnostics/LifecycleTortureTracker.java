@@ -21,7 +21,6 @@ import org.admany.lc2h.worldgen.scope.WorldGenScope;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -132,21 +131,6 @@ public final class LifecycleTortureTracker {
                 last.pendingTrees,
                 last.readyTrees,
                 last.pendingScans));
-        }
-        return lines;
-    }
-
-    public static synchronized List<String> detailLines() {
-        ArrayList<String> lines = new ArrayList<>(LifecycleStateInventory.summaryLines());
-        ArrayList<TransitionEvent> orderedTransitions = new ArrayList<>(TRANSITIONS);
-        orderedTransitions.sort(Comparator.comparing(event -> event.at));
-        for (TransitionEvent event : orderedTransitions) {
-            lines.add("LifecycleTransition: " + event.at + " " + event.kind + " " + event.detail);
-        }
-        ArrayList<LifecycleSnapshot> orderedSnapshots = new ArrayList<>(SNAPSHOTS);
-        orderedSnapshots.sort(Comparator.comparing(snapshot -> snapshot.capturedAt));
-        for (LifecycleSnapshot snapshot : orderedSnapshots) {
-            lines.add(snapshot.describe());
         }
         return lines;
     }

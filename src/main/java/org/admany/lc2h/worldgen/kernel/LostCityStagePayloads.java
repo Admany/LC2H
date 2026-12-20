@@ -3,7 +3,6 @@ package org.admany.lc2h.worldgen.kernel;
 import mcjty.lostcities.varia.ChunkCoord;
 
 public final class LostCityStagePayloads {
-
     private LostCityStagePayloads() {
     }
 

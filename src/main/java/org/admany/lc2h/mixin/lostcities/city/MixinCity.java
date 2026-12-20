@@ -1,5 +1,7 @@
 package org.admany.lc2h.mixin.lostcities.city;
 
+import org.admany.lc2h.util.runtime.CityFactorKey;
+import org.admany.lc2h.util.runtime.CityScopeKey;
 import mcjty.lostcities.config.LostCityProfile;
 import mcjty.lostcities.varia.ChunkCoord;
 import mcjty.lostcities.worldgen.ChunkHeightmap;
@@ -37,31 +39,53 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 @Mixin(value = City.class, remap = false)
 public abstract class MixinCity {
+    @Inject(method = "<clinit>", at = @At("RETURN"))
+    private static void lc2h$registerTerrainPredicate(CallbackInfo callback) {
+        org.admany.lc2h.worldgen.lostcities.TerrainCityPredicate.register(MixinCity::lc2h$isTerrainCity);
+    }
+
+    @Unique
+    private static boolean lc2h$isTerrainCity(ChunkCoord coord, IDimensionInfo provider, LostCityProfile profile) {
+        CommonLevelAccessor world = provider.getWorld();
+        if (!profile.isDefault() || world == null || !Float.isFinite(profile.CITY_THRESHOLD)
+            || profile.CITY_THRESHOLD < 0.0F || PlannerHotPath.shouldAvoidBlocking()) {
+            return City.getCityFactor(coord, provider, profile) > profile.CITY_THRESHOLD;
+        }
+        PredefinedBuilding building = City.getPredefinedBuildingAtTopLeft(world, coord);
+        if (building != null || City.getPredefinedStreet(world, coord) != null) return 1.0F > profile.CITY_THRESHOLD;
+        for (int i = 0; i < 3; i++) {
+            building = City.getPredefinedBuildingAtTopLeft(world,
+                new ChunkCoord(provider.getType(), coord.chunkX() + (i == 2 ? 0 : -1),
+                    coord.chunkZ() + (i == 0 ? 0 : -1)));
+            if (building != null && building.multi()) return 1.0F > profile.CITY_THRESHOLD;
+        }
+        float factor = NormalCityFactorTileCache.get(provider, profile, coord.chunkX(), coord.chunkZ(), true,
+            (originX, originZ, side) -> lc2h$buildNormalFactorTile(provider, profile, originX, originZ, side));
+        float adjusted = lc2h$applyCityMultipliers(coord, provider, profile, world, factor);
+        if (!(adjusted > profile.CITY_THRESHOLD)) return false;
+        if (factor > 0.0001F) {
+            ChunkHeightmap heightmap = provider.getHeightmap(coord);
+            if (heightmap == null) return false;
+            int height = heightmap.getHeight();
+            if (height < profile.CITY_MINHEIGHT || height > profile.CITY_MAXHEIGHT) return false;
+        }
+        return true;
+    }
 
     private static final Map<Object, CityStyle> LC2H_CITY_STYLE_CACHE = new ConcurrentHashMap<>();
     @Unique
     private static final ConcurrentHashMap<Object, ConcurrentHashMap<Long, Boolean>> LC2H_CITY_CENTER_CACHE = new ConcurrentHashMap<>();
     @Unique
     private static final ConcurrentHashMap<Object, ConcurrentHashMap<Long, Float>> LC2H_CITY_RADIUS_CACHE = new ConcurrentHashMap<>();
-    /**
-     * Provider instances are stable for a loaded dimension. Keep their full
-     * world/profile scope here so City hot paths do not rebuild a long string
-     * key for every candidate cell during BuildingInfo construction.
-     */
+
     @Unique
     private static final ConcurrentHashMap<IDimensionInfo, Object> LC2H_PROVIDER_SCOPE_KEYS = new ConcurrentHashMap<>();
-    /**
-     * Predefined cities are normally absent and, when present, form a tiny
-     * immutable registry. Index them once by primitive coordinates so the
-     * normal city-factor scan does not allocate a ChunkCoord merely to prove
-     * that no predefined city exists.
-     */
+
     @Unique
     private static final ConcurrentHashMap<IDimensionInfo, PredefinedCityCoordinateIndex> LC2H_PREDEFINED_CITY_INDEX =
         new ConcurrentHashMap<>();
@@ -80,19 +104,12 @@ public abstract class MixinCity {
     private static final Object LC2H_NULL_LEVEL_KEY = new Object();
     @Unique
     private static final java.util.concurrent.ConcurrentHashMap<Object, CityRarityMap> LC2H_CITY_RARITY_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-    /**
-     * City factor is a pure function of the loaded dimension, profile and
-     * chunk coordinate. Lost Cities calls it from several independent
-     * planners, and the terrain shift field can ask for the same 32 by 32
-     * window repeatedly while neighbouring regions are built. Keep the
-     * result once per lifecycle instead of re-running the radius scan and
-     * height/style checks for every consumer.
-     */
+
     @Unique
     private static final ConcurrentHashMap<Object,
         ConcurrentHashMap<LostCityProfile, ConcurrentHashMap<Long, Float>>>
         LC2H_CITY_FACTOR_CACHE = new ConcurrentHashMap<>();
-    /** Share one cold factor calculation across overlapping worldgen workers. */
+
     @Unique
     private static final ConcurrentHashMap<CityFactorKey, CompletableFuture<Float>>
         LC2H_CITY_FACTOR_FLIGHTS = new ConcurrentHashMap<>();
@@ -100,15 +117,12 @@ public abstract class MixinCity {
     private static final LostCitiesCacheBudgetManager.CacheGroup LC2H_CITY_FACTOR_BUDGET =
         LostCitiesCacheBudgetManager.register("lc_city_factor", 8, 2048,
             MixinCity::lc2h$evictCityFactor);
-    /**
-     * Planner callers must not enter Lost Cities' synchronous heightmap
-     * builder.  A missing sampled height is treated as unknown for that
-     * planner pass and is deliberately not retained in the factor cache.
-     * Vanilla Lost Cities callers keep the exact heightmap gate.
-     */
+
     @Unique
-    private static final ThreadLocal<Boolean> LC2H_FACTOR_HEIGHT_UNKNOWN =
-        ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<boolean[]> LC2H_FACTOR_HEIGHT_UNKNOWN =
+        ThreadLocal.withInitial(() -> new boolean[1]);
+    @Unique
+    private static final boolean LC2H_EXACT_CITY_HEIGHT = Boolean.getBoolean("lc2h.exactCityHeight");
     @Unique
     private static final Object LC2H_OCCUPIED_LOCK = new Object();
     @Unique
@@ -137,7 +151,6 @@ public abstract class MixinCity {
     @Invoker("calculateMap")
     private static void lc2h$calculateMap(CommonLevelAccessor level) { throw new AssertionError(); }
 
-    /** Uses the concurrent scoped cache so warmup does not hold a global City lock. */
     @Overwrite
     public static CityStyle getCityStyle(ChunkCoord coord, IDimensionInfo provider, LostCityProfile profile) {
         Object cacheKey = lc2h$cityStyleKey(coord, provider, profile);
@@ -163,10 +176,6 @@ public abstract class MixinCity {
         return style;
     }
 
-    /**
-     * @author Admany
-     * @reason Remove per-query Random/AtomicLong allocation from the city-center hot path
-     */
     @Overwrite
     public static boolean isCityCenter(ChunkCoord coord, IDimensionInfo provider) {
         if (coord == null || provider == null) {
@@ -197,10 +206,6 @@ public abstract class MixinCity {
         return prev != null ? prev : result;
     }
 
-    /**
-     * @author Admany
-     * @reason Remove per-query Random/AtomicLong allocation from city radius lookups
-     */
     @Overwrite
     public static float getCityRadius(ChunkCoord coord, IDimensionInfo provider) {
         if (coord == null || provider == null) {
@@ -231,18 +236,12 @@ public abstract class MixinCity {
         return prev != null ? prev : result;
     }
 
-    /**
-     * @author Admany
-     * @reason Keep LC semantics while using the cheaper city-center/radius path in the inner search loop
-     */
     @Overwrite
     public static float getCityFactor(ChunkCoord coord, IDimensionInfo provider, LostCityProfile profile) {
         if (coord == null || provider == null || profile == null) {
             return 0.0F;
         }
-        // Space and sphere profiles can resolve a different profile per
-        // candidate coordinate. Keep their original path until a scoped
-        // cache can be proven safe for that topology.
+
         if (profile.isSpace() || profile.isSpheres()) {
             return lc2h$getCityFactorUncached(coord, provider, profile);
         }
@@ -267,36 +266,29 @@ public abstract class MixinCity {
                 if (ready != null) {
                     return ready;
                 }
-                // A vanilla caller may own an exact heightmap flight. Never
-                // park a planner worker behind it. Recompute the cheap radius
-                // walk with the non blocking height gate instead.
-                LC2H_FACTOR_HEIGHT_UNKNOWN.set(Boolean.TRUE);
+
+                LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0] = true;
                 try {
                     return lc2h$getCityFactorUncached(coord, provider, profile);
                 } finally {
-                    LC2H_FACTOR_HEIGHT_UNKNOWN.remove();
+                    LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0] = false;
                 }
             }
             try {
                 return existing.join();
             } catch (CancellationException | CompletionException failure) {
-                /* A lifecycle reset can cancel a cold flight. Keep the exact
-                 * fallback instead of publishing a stale decision. */
                 return lc2h$getCityFactorUncached(coord, provider, profile);
             }
         }
         try {
-            LC2H_FACTOR_HEIGHT_UNKNOWN.set(Boolean.FALSE);
+            LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0] = false;
             float calculated = lc2h$getCityFactorUncached(coord, provider, profile);
-            boolean heightUnknown = Boolean.TRUE.equals(LC2H_FACTOR_HEIGHT_UNKNOWN.get());
+            boolean heightUnknown = LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0];
             Float previous = factors.putIfAbsent(packed, calculated);
             if (!heightUnknown) {
                 LostCitiesCacheBudgetManager.recordPut(LC2H_CITY_FACTOR_BUDGET,
                     key, LC2H_CITY_FACTOR_BUDGET.defaultEntryBytes(), previous == null);
             } else {
-                // The planner used a non-blocking height approximation. Do
-                // not publish a value which could outlive the sampler's
-                // eventual exact height for this coordinate.
                 factors.remove(packed, calculated);
             }
             float result = previous != null ? previous : calculated;
@@ -306,7 +298,7 @@ public abstract class MixinCity {
             created.completeExceptionally(failure);
             throw failure;
         } finally {
-            LC2H_FACTOR_HEIGHT_UNKNOWN.remove();
+            LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0] = false;
             LC2H_CITY_FACTOR_FLIGHTS.remove(key, created);
         }
     }
@@ -384,8 +376,6 @@ public abstract class MixinCity {
                     }
                 }
             } else {
-                // Sphere profiles can select the outside profile per candidate.
-                // Keep the exact Lost Cities compatibility path for them.
                 for (int cx = chunkX - radiusChunks; cx <= chunkX + radiusChunks; cx++) {
                     int dx = (cx * 16) - blockX;
                     int dx2 = dx * dx;
@@ -410,7 +400,7 @@ public abstract class MixinCity {
 
         if (factor > 0.0001D && world != null) {
             Integer sampledHeight = null;
-            if (PlannerHotPath.shouldAvoidBlocking()) {
+            if (PlannerHotPath.shouldAvoidBlocking() && !LC2H_EXACT_CITY_HEIGHT) {
                 org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.LevelSampler sampler =
                     world instanceof WorldGenLevel genWorld
                         ? org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.forLevel(genWorld)
@@ -419,11 +409,7 @@ public abstract class MixinCity {
                     sampledHeight = sampler.cachedChunkHeight(chunkX, chunkZ);
                 }
                 if (sampledHeight == null) {
-                    // Never call provider.getHeightmap from a planner worker:
-                    // that path constructs NoiseChunk and evaluates the full
-                    // vanilla density graph. The bounded natural sampler will
-                    // publish the exact value for a later pass.
-                    LC2H_FACTOR_HEIGHT_UNKNOWN.set(Boolean.TRUE);
+                    LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0] = true;
                 }
             } else {
                 ChunkHeightmap heightmap = provider.getHeightmap(coord);
@@ -469,7 +455,7 @@ public abstract class MixinCity {
         int chunkZ = coord.chunkZ();
         if (factor > 0.0001F && world != null) {
             Integer sampledHeight = null;
-            if (PlannerHotPath.shouldAvoidBlocking()) {
+            if (PlannerHotPath.shouldAvoidBlocking() && !LC2H_EXACT_CITY_HEIGHT) {
                 org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.LevelSampler sampler =
                     world instanceof WorldGenLevel genWorld
                         ? org.admany.lc2h.worldgen.terrain.NaturalHeightSampler.forLevel(genWorld)
@@ -478,7 +464,7 @@ public abstract class MixinCity {
                     sampledHeight = sampler.cachedChunkHeight(chunkX, chunkZ);
                 }
                 if (sampledHeight == null) {
-                    LC2H_FACTOR_HEIGHT_UNKNOWN.set(Boolean.TRUE);
+                    LC2H_FACTOR_HEIGHT_UNKNOWN.get()[0] = true;
                 }
             } else {
                 ChunkHeightmap heightmap = provider.getHeightmap(coord);
@@ -493,6 +479,14 @@ public abstract class MixinCity {
                 return 0.0F;
             }
         }
+        return lc2h$applyCityMultipliers(coord, provider, profile, world, factor);
+    }
+
+    @Unique
+    private static float lc2h$applyCityMultipliers(ChunkCoord coord, IDimensionInfo provider,
+                                                  LostCityProfile profile, CommonLevelAccessor world, float factor) {
+        int chunkX = coord.chunkX();
+        int chunkZ = coord.chunkZ();
         if (factor > 0.0001F && world != null) {
             WorldStyle worldStyle = (WorldStyle) AssetRegistries.WORLDSTYLES.get(
                 world, profile.getWorldStyle());
@@ -583,7 +577,6 @@ public abstract class MixinCity {
         return new NormalCityFactorTileCache.BuildResult(factors, true);
     }
 
-    /** Keeps the rarity map safe during parallel worldgen. */
     @Overwrite
     public static CityRarityMap getCityRarityMap(ResourceKey<Level> level, long seed, double scale, double offset, double innerScale) {
         Object cacheKey = lc2h$cityRarityKey(level, seed, scale, offset, innerScale);
@@ -614,7 +607,6 @@ public abstract class MixinCity {
         LC2H_PREDEFINED_CITY_READY = false;
     }
 
-    /** Keeps predefined city map initialization safe during async generation. */
     @Overwrite
     public static PredefinedCity getPredefinedCity(CommonLevelAccessor level, ChunkCoord coord) {
         if (level == null || coord == null) {
@@ -711,7 +703,7 @@ public abstract class MixinCity {
         if (provider == null || provider.getWorld() == null) {
             return null;
         }
-        // This WorldGenLevel mapping has no dimension accessor. Use object identity.
+
         return provider.getWorld();
     }
 
@@ -720,7 +712,7 @@ public abstract class MixinCity {
         if (level == null) {
             return null;
         }
-        // This accessor has no dimension method. Object identity is enough here.
+
         return level;
     }
 
@@ -828,8 +820,6 @@ public abstract class MixinCity {
             return cached;
         }
 
-        // Initialize LC's registry map once. The caller already has the probe,
-        // so this does not add a coordinate allocation to the hot loop.
         City.getPredefinedCity(provider.getWorld(), probe);
         Map<ChunkCoord, PredefinedCity> source = predefinedCityMap;
         PredefinedCityCoordinateIndex created =
@@ -858,9 +848,6 @@ public abstract class MixinCity {
         return previous != null ? previous : scope;
     }
 
-    @Unique
-    private record CityScopeKey(String dimension, long seed, String profile, String outsideProfile) {
-    }
 
     @Unique
     private static Object lc2h$cityStyleKey(ChunkCoord coord, IDimensionInfo provider, LostCityProfile profile) {
@@ -934,18 +921,6 @@ public abstract class MixinCity {
 
     @Unique
     private static long lc2h$packedChunkKey(int chunkX, int chunkZ) {
-        /*
-         * Do not box the raw packed coordinate directly. Long.hashCode() folds
-         * the upper and lower halves together, so raw (x,z) keys hash to
-         * effectively x^z. A square worldgen window then puts whole diagonals
-         * in the same ConcurrentHashMap bucket and eventually treeifies it.
-         *
-         * SplitMix64's finalizer is a bijection over all 64-bit values: it
-         * preserves the collision-free packed-coordinate identity while
-         * thoroughly mixing the bits before Long.hashCode() sees them. The
-         * same mixed value is also used by the cache-budget key, fixing that
-         * map's identical diagonal-collision pattern without another object.
-         */
         long key = ((long) chunkX << 32) ^ (chunkZ & 0xffffffffL);
         key = (key ^ (key >>> 30)) * 0xbf58476d1ce4e5b9L;
         key = (key ^ (key >>> 27)) * 0x94d049bb133111ebL;
@@ -1012,11 +987,6 @@ public abstract class MixinCity {
         return removed;
     }
 
-    @Unique
-    private record CityFactorKey(Object scope,
-                                 LostCityProfile profile,
-                                 long packed) {
-    }
 
     @Unique
     private static final long LC2H_RANDOM_MULTIPLIER = 0x5DEECE66DL;

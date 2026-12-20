@@ -13,7 +13,6 @@ import org.admany.lc2h.LC2H;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class ChunkDebugTool {
-
     private ChunkDebugTool() {
     }
 

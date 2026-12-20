@@ -11,7 +11,6 @@ import mcjty.lostcities.worldgen.LostCityTerrainFeature;
 import mcjty.lostcities.worldgen.lost.cityassets.AssetRegistries;
 import mcjty.lostcities.worldgen.lost.cityassets.WorldStyle;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
@@ -28,26 +27,26 @@ import java.util.Random;
 
 @Mixin(value = DefaultDimensionInfo.class, remap = false)
 public abstract class MixinDefaultDimensionInfoThreadLocal implements IDimensionInfo, org.admany.lc2h.util.lostcities.ThreadLocalDimensionInfo {
-
     @Shadow private WorldGenLevel world;
     @Shadow private LostCityProfile profile;
     @Shadow private LostCityProfile profileOutside;
     @Shadow private WorldStyle style;
     @Shadow @Final private StreetGenerationMode streetGenerationMode;
 
-    @Unique private final ThreadLocal<WorldGenLevel> lc2h$worldLocal = new ThreadLocal<>();
+    @Unique private final ThreadLocal<WorldGenLevel> lc2h$worldLocal = new org.admany.lc2h.util.FastThreadLocal<>();
     @Unique private volatile WorldGenLevel lc2h$worldFallback;
 
-    @Unique private final ThreadLocal<Long> lc2h$featureSeedLocal = new ThreadLocal<>();
-    @Unique private final ThreadLocal<String> lc2h$featureProfileTokenLocal = new ThreadLocal<>();
-    @Unique private final ThreadLocal<LostCityTerrainFeature> lc2h$featureLocal = new ThreadLocal<>();
+    @Unique private final ThreadLocal<Long> lc2h$featureSeedLocal = new org.admany.lc2h.util.FastThreadLocal<>();
+    @Unique private final ThreadLocal<String> lc2h$featureProfileTokenLocal = new org.admany.lc2h.util.FastThreadLocal<>();
+    @Unique private final ThreadLocal<LostCityTerrainFeature> lc2h$featureLocal = new org.admany.lc2h.util.FastThreadLocal<>();
 
-    @Unique private final ThreadLocal<Random> lc2h$randomLocal = new ThreadLocal<>();
+    @Unique private final ThreadLocal<Random> lc2h$randomLocal = new org.admany.lc2h.util.FastThreadLocal<>();
 
     @Overwrite
     public void setWorld(WorldGenLevel world) {
-        this.world = world;
-        this.lc2h$worldFallback = world;
+        WorldGenLevel serverLevel = world.getLevel();
+        this.world = serverLevel;
+        this.lc2h$worldFallback = serverLevel;
         this.lc2h$worldLocal.set(world);
         this.lc2h$randomLocal.remove();
     }
@@ -165,6 +164,5 @@ public abstract class MixinDefaultDimensionInfoThreadLocal implements IDimension
     @Override
     public void lc2h$clearThreadContext() {
         lc2h$worldLocal.remove();
-        // Keep feature/random locals so this thread can reuse them, but stop retaining the current region.
     }
 }

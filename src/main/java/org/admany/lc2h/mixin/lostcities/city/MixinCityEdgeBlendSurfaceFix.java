@@ -26,7 +26,6 @@ import java.util.List;
 
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public class MixinCityEdgeBlendSurfaceFix {
-
     @Inject(method = "generateBorder", at = @At("TAIL"), remap = false)
     private void lc2h$capBlendSurface(BuildingInfo info, boolean canDoParks, int x, int z, BuildingInfo adjacent, ChunkHeightmap heightmap, CallbackInfo ci) {
         if (!info.profile.isDefault() && !info.profile.isSpheres()) {
@@ -67,10 +66,8 @@ public class MixinCityEdgeBlendSurfaceFix {
         int sx = wx + dx;
         int sz = wz + dz;
 
-        // WorldGenRegion throws if we try to query chunks outside its bounds. Corner blending can probe
-        // diagonal chunks that are not part of the current region. Fall back to a side neighbor if possible.
         if (!lc2h$hasChunkForBlock(world, sx, sz)) {
-            if (dx != 0 && dz != 0) { // corner
+            if (dx != 0 && dz != 0) {
                 if (lc2h$hasChunkForBlock(world, wx + dx, wz)) {
                     sz = wz;
                     dz = 0;
@@ -90,9 +87,6 @@ public class MixinCityEdgeBlendSurfaceFix {
             return;
         }
 
-        // LostCities 7.4.x can sometimes provide a groundY that points at non-solid surface vegetation
-        // (tall grass/fern/etc). If we write a solid block there, it replaces the plant.
-        // Snap down to the first solid surface block instead.
         int placeY = groundY;
         while (placeY > minY + 1) {
             BlockPos probe = new BlockPos(wx, placeY, wz);
@@ -164,7 +158,6 @@ public class MixinCityEdgeBlendSurfaceFix {
                 return Pair.of(top, null);
             }
         } catch (Throwable ignored) {
-            // fallback to null
         }
 
         return null;
@@ -258,7 +251,6 @@ public class MixinCityEdgeBlendSurfaceFix {
             int chunkX = blockX >> 4;
             int chunkZ = blockZ >> 4;
             if (world instanceof WorldGenRegion region) {
-                // NeoForge 1.21.1 dropped firstPos/lastPos; hasChunk is the shared window check.
                 return region.hasChunk(chunkX, chunkZ);
             }
             return world.hasChunk(chunkX, chunkZ);
@@ -275,5 +267,4 @@ public class MixinCityEdgeBlendSurfaceFix {
 
         return (noise1 + noise2 + noise3) / 3.0;
     }
-
 }

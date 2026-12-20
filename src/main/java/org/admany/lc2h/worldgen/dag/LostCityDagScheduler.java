@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class LostCityDagScheduler {
-
     private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("lc2h.kernel.enabled", "true"));
     private static final boolean MULTICHUNK_BATCH_DAG_ENABLED = Boolean.parseBoolean(System.getProperty("lc2h.kernel.multichunkBatchDag.enabled", "false"));
     private static final boolean MULTICHUNK_ROLE_WARMUP = Boolean.parseBoolean(System.getProperty("lc2h.kernel.multichunkRoleWarmup", "false"));
@@ -44,7 +43,7 @@ public final class LostCityDagScheduler {
         Long.getLong("lc2h.kernel.stageBatchDelayMs", 2L)
     );
     private static final int BATCH_MAX_PARALLELISM = Math.max(1,
-        Integer.getInteger("lc2h.kernel.batchMaxParallelism", Math.max(2, Runtime.getRuntime().availableProcessors() / 2))
+        Integer.getInteger("lc2h.kernel.batchMaxParallelism", Math.max(2, org.admany.lc2h.concurrency.CpuBudget.WORKERS / 2))
     );
     private static final LostCityCpuKernel KERNEL = JavaScalarLostCityKernel.INSTANCE;
     private static final AtomicLong GRAPH_RUN_SEQUENCE = new AtomicLong();
@@ -180,16 +179,6 @@ public final class LostCityDagScheduler {
         return submitStage(input, LostCityKernelStage.PLAN_TERRAIN_CORRECTION);
     }
 
-    public static CompletableFuture<LostCityStageResult> submitCityLayout(IDimensionInfo provider, ChunkCoord coord) {
-        LostCityKernelInput input = input(provider, coord, 1);
-        return submitStage(input, LostCityKernelStage.PLAN_CITY_LAYOUT);
-    }
-
-    /**
-     * Coalesces tiny, immutable planning stages before crossing the Quantified API boundary.
-     * A graph per chunk was pure control-plane amplification: each request created a graph,
-     * node, cache lookup and dashboard entry for a few microseconds of useful work.
-     */
     private static CompletableFuture<LostCityStageResult> submitStage(LostCityKernelInput input,
                                                                       LostCityKernelStage stage) {
         CompletableFuture<LostCityStageResult> future = new CompletableFuture<>();

@@ -7,8 +7,6 @@ import org.admany.quantified.core.common.cache.interfaces.ThreadSafeCache;
 
 import java.time.Duration;
 import java.util.Map;
-import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -18,7 +16,6 @@ import org.admany.lc2h.concurrency.async.AsyncManager;
 import org.admany.lc2h.concurrency.async.Priority;
 
 public class FeatureCache {
-
     private static final Map<String, LocalEntry> memoryCache = new ConcurrentHashMap<>();
     private static final int MAX_MEMORY_CACHE_SIZE = Math.max(256,
         Integer.getInteger("lc2h.featureCache.localMaxEntries", 768));
@@ -318,44 +315,6 @@ public class FeatureCache {
         }
     }
 
-    public static void logStats() {
-        CacheStats snapshot = snapshot();
-        StringBuilder sb = new StringBuilder("Feature cache stats: local=")
-            .append(snapshot.localEntries())
-            .append(", max=")
-            .append(MAX_MEMORY_CACHE_SIZE);
-
-        if (snapshot.quantifiedEntries() != null) {
-            sb.append(", quantified=").append(snapshot.quantifiedEntries());
-        }
-
-        sb.append(", memoryMB=").append(getMemoryUsageMB());
-        sb.append(", pressure=").append(isMemoryPressureHigh() ? "HIGH" : "NORMAL");
-
-        if (ensureQuantifiedReady()) {
-            try {
-                Set<String> cacheNames = CacheManager.inventory().statsByName().keySet();
-                if (!cacheNames.isEmpty()) {
-                    sb.append(", caches=[");
-                    for (String name : cacheNames) {
-                        ThreadSafeCache<String, Object> cache = CacheManager.lookup(name);
-                        if (cache != null) {
-                            sb.append(name).append("(").append(cacheSize(cache)).append("),");
-                        } else {
-                            sb.append(name).append("(?),");
-                        }
-                    }
-                    sb.setLength(sb.length() - 1);
-                    sb.append("]");
-                }
-            } catch (Exception e) {
-                LC2H.LOGGER.debug("[LC2H] Could not get cache names from cache manager", e);
-            }
-        }
-
-        LC2H.LOGGER.info(sb.toString());
-    }
-
     public static CacheStats snapshot() {
         pruneExpiredLocalEntries(System.currentTimeMillis());
         long local = memoryCache.size();
@@ -432,12 +391,6 @@ public class FeatureCache {
     }
 
     public record CacheStats(long localEntries, Long quantifiedEntries, boolean diskCacheCleared) {
-        public OptionalLong totalQuantifiedSize() {
-            if (quantifiedEntries == null) {
-                return OptionalLong.empty();
-            }
-            return OptionalLong.of(quantifiedEntries);
-        }
     }
 
     public static void pruneExpiredEntries() {

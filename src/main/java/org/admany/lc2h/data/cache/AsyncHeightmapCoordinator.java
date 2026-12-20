@@ -8,7 +8,6 @@ import org.admany.lc2h.worldgen.scope.WorldGenScope;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -17,12 +16,11 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 public final class AsyncHeightmapCoordinator {
     private static final int THREADS = Math.max(2, Integer.getInteger(
         "lc2h.heightmap.asyncThreads",
-        Math.min(8, Math.max(2, Runtime.getRuntime().availableProcessors() / 2))
+        Math.min(8, Math.max(2, org.admany.lc2h.concurrency.CpuBudget.WORKERS / 2))
     ));
     private static final int CACHE_LIMIT = Math.max(2048,
         Integer.getInteger("lc2h.heightmap.sharedCache", 16_384));
@@ -62,23 +60,11 @@ public final class AsyncHeightmapCoordinator {
         CompletableFuture<ChunkHeightmap> flight = state.flights.putIfAbsent(sample.flightKey(), created);
         if (flight == null) {
             flight = created;
-            /*
-             * getHeightmap() is a hard Lost Cities dependency. Scheduling its
-             * cold result elsewhere and immediately joining it only turns a
-             * normal calculation into a cross-thread stall. Calculate on the
-             * owning worldgen caller, then publish the immutable result for
-             * later chunks. Speculative prefetch remains async below.
-             */
+
             calculateAndPublish(state, sample, calculation, created);
         } else {
             ChunkHeightmap completed = flight.getNow(null);
             if (completed == null) {
-                /*
-                 * Never park a worldgen worker behind an older speculative
-                 * request. The exact calculation is deterministic, so a local
-                 * fallback is safer than making startup wait on a foreign
-                 * worker which may itself be yielding to worldgen.
-                 */
                 return calculation.apply(sample);
             }
         }
@@ -101,8 +87,6 @@ public final class AsyncHeightmapCoordinator {
                 try {
                     EXECUTOR.execute(() -> calculateAndPublish(state, sample, calculation, created));
                 } catch (RejectedExecutionException rejected) {
-                    // Prefetch is speculative. Drop it cleanly when the bounded
-                    // queue is full so worldgen callers never inherit the work.
                     state.flights.remove(sample.flightKey(), created);
                 }
             }

@@ -2,15 +2,7 @@ package org.admany.lc2h.worldgen.terrain;
 
 import net.minecraft.util.Mth;
 
-/**
- * World-space interpolation for native-density vertical shifts.
- *
- * <p>Control values live at chunk centres. Because every generated chunk
- * samples the same lattice, both sides of a chunk border calculate the same
- * shift and cannot form a generation seam.</p>
- */
 public final class CityDensityShiftField {
-
     private CityDensityShiftField() {
     }
 
@@ -39,15 +31,6 @@ public final class CityDensityShiftField {
         double tx = Math.floorMod(blockX - 8, 16) / 16.0D;
         double tz = Math.floorMod(blockZ - 8, 16) / 16.0D;
 
-        /*
-         * Catmull-Rom is visually pleasant for ordinary curves, but it is not
-         * shape preserving: a single tall city cell can make the interpolant
-         * overshoot its two neighbouring controls.  That overshoot becomes a
-         * real vertical density offset and shows up as a thin stone wall at a
-         * mountain edge.  Use the monotone cubic Hermite segment on both axes
-         * instead.  It has the same C1 continuity at normal transitions while
-         * guaranteeing that every segment stays inside its endpoint envelope.
-         */
         int z0 = baseChunkZ - 1;
         double row0 = monotoneCubic(
             controls.shiftAtChunkCentre(baseChunkX - 1, z0),
@@ -79,13 +62,6 @@ public final class CityDensityShiftField {
         return Math.max(0.0D, monotoneCubic(row0, row1, row2, row3, tz));
     }
 
-    /**
-     * Shape-preserving cubic interpolation for the segment {@code [p1,p2]}.
-     * The control points are equally spaced and {@code t} is clamped to that
-     * segment.  The Fritsch-Carlson limiter removes tangent components that
-     * point against the segment slope and scales the remaining pair when the
-     * monotonicity circle would otherwise be exceeded.
-     */
     public static double monotoneCubic(double p0, double p1, double p2, double p3, double t) {
         double u = Mth.clamp(t, 0.0D, 1.0D);
         double delta = p2 - p1;
@@ -120,12 +96,6 @@ public final class CityDensityShiftField {
         return h00 * p1 + h10 * m1 + h01 * p2 + h11 * m2;
     }
 
-    /**
-     * Restricts a requested downward correction to the part of the native
-     * surface that protrudes above its local envelope. A broad ridge has a
-     * zero correction; an isolated high cell can only be lowered by its
-     * measured excess, never by the full city-floor demand.
-     */
     public static double capToNativeSurfaceEnvelope(double requestedShift,
                                                      int nativeSurface,
                                                      int referenceSurface) {
@@ -133,15 +103,6 @@ public final class CityDensityShiftField {
             return 0.0D;
         }
         return Math.min(requestedShift, Math.max(0.0D, nativeSurface - referenceSurface));
-    }
-
-    /**
-     * Kept as a source-compatible helper for diagnostics and old callers. It
-     * intentionally uses the same bounded interpolant as the production
-     * sampler; no raw Catmull-Rom path is allowed to reintroduce overshoot.
-     */
-    public static double catmullRom(double p0, double p1, double p2, double p3, double t) {
-        return monotoneCubic(p0, p1, p2, p3, t);
     }
 
     public static double quintic(double value) {

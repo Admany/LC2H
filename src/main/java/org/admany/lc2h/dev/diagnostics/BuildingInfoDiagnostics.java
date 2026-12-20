@@ -7,7 +7,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class BuildingInfoDiagnostics {
-
     private static final LongAdder CHARACTERISTICS_MEMORY_HITS = new LongAdder();
     private static final LongAdder CHARACTERISTICS_SNAPSHOT_HITS = new LongAdder();
     private static final LongAdder CHARACTERISTICS_DISK_HITS = new LongAdder();

@@ -73,11 +73,6 @@ public record LostCityKernelSignature(
         );
     }
 
-    public String cacheNamespace() {
-        return "lc2h:v4:" + schemaVersion + ":" + dimensionId + ":" + seed + ":" + profile + ":" + worldStyle
-            + ":" + multiSettings + ":" + kernelBackend + ":" + kernelVersion;
-    }
-
     private static String sanitize(String value) {
         if (value == null || value.isBlank()) {
             return "unknown";

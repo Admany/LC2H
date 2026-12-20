@@ -21,7 +21,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class Lc2hRewriteBenchmark {
-
     private Lc2hRewriteBenchmark() {
     }
 

@@ -20,18 +20,18 @@ import java.util.function.Function;
 
 @Mixin(NoiseChunkOpt.class)
 public class MixinNoiseChunkOpt {
-
     private static final boolean ENABLE_ASYNC_NOISE_WARMUP =
         Boolean.parseBoolean(System.getProperty("lc2h.noise.async_warmup", "false"));
 
     private static final boolean USE_IDENTITY_WRAP =
-        // Minecraft's density graph nodes are immutable for a NoiseChunk.
-        // Identity lookup avoids recursively comparing large CubicSpline trees
-        // on every wrap call during cold highway and terrain planning.
+
         Boolean.parseBoolean(System.getProperty("lc2h.noise.identity_wrap", "true"));
 
     private static final int IDENTITY_INITIAL_CAPACITY = Math.max(64, Math.min(8192,
         Integer.getInteger("lc2h.noise.identityInitialCapacity", 1024)));
+
+    @Unique
+    private static volatile int LEARNED_CAPACITY = 0;
 
     @Unique
     private Map<DensityFunction, DensityFunction> lc2h$identityWrapped;
@@ -54,13 +54,13 @@ public class MixinNoiseChunkOpt {
                                          NoiseGeneratorSettings noiseGeneratorSettings,
                                          NoiseChunkOpt.FluidStatusV fluidStatus,
                                          CallbackInfo ci) {
-        if (USE_IDENTITY_WRAP) {
-            // NoiseChunkOpt.wrap visits a large immutable density graph. A
-            // default IdentityHashMap starts at 32 slots and repeatedly
-            // resizes while the graph is being wrapped, which showed up as a
-            // hot allocation path in worldgen dumps. Reserve a modest table
-            // up front while keeping the size configurable for unusual packs.
-            lc2h$identityWrapped = new IdentityHashMap<>(IDENTITY_INITIAL_CAPACITY);
+        Map<DensityFunction, DensityFunction> identity = lc2h$identityWrapped;
+        if (identity != null) {
+            int size = identity.size();
+            int seen = LEARNED_CAPACITY;
+            if (size > seen) {
+                LEARNED_CAPACITY = Math.min(1 << 16, size + (size >> 3) + 16);
+            }
         }
     }
 
@@ -78,14 +78,10 @@ public class MixinNoiseChunkOpt {
         if (!USE_IDENTITY_WRAP) {
             return map.computeIfAbsent((DensityFunction) key, k -> (DensityFunction) mappingFunction.apply(k));
         }
-        // Some Lost Cities builds construct the object through a path where
-        // the constructor injection is not reached before wrap().  Do not
-        // silently fall back to HashMap in that case: equals() on a density
-        // graph walks the whole CubicSpline tree and recreates the stall this
-        // cache is meant to remove.
+
         Map<DensityFunction, DensityFunction> identity = lc2h$identityWrapped;
         if (identity == null) {
-            identity = new IdentityHashMap<>(IDENTITY_INITIAL_CAPACITY);
+            identity = new IdentityHashMap<>(Math.max(IDENTITY_INITIAL_CAPACITY, LEARNED_CAPACITY));
             lc2h$identityWrapped = identity;
         }
         DensityFunction dfKey = (DensityFunction) key;

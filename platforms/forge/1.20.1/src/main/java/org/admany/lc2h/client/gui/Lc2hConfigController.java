@@ -7,7 +7,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.dev.benchmark.BenchmarkManager;
 import org.admany.lc2h.config.ConfigManager;
 import org.admany.lc2h.config.sync.ConfigSyncNetwork;
 import org.admany.lc2h.worldgen.lostcities.LostCitiesStreetModePolicy;
@@ -28,14 +27,6 @@ final class Lc2hConfigController {
     private Component statusMessage = Component.empty();
     private int statusColor = 0x55FF55;
 
-    private boolean listenerRegistered;
-    private final BenchmarkManager.StatusListener benchmarkListener = status -> {
-        if (status != null) {
-            statusMessage = status.message();
-            statusColor = status.color();
-        }
-    };
-
     Lc2hConfigController() {
         ConfigManager.Config base = ConfigManager.CONFIG != null ? ConfigManager.CONFIG : new ConfigManager.Config();
         this.initialConfig = copyConfig(base);
@@ -50,62 +41,8 @@ final class Lc2hConfigController {
         return statusColor;
     }
 
-    void setStatus(Component message, int color) {
-        statusMessage = message;
-        statusColor = color;
-    }
-
-    void registerBenchmarkListener() {
-        if (!listenerRegistered) {
-            BenchmarkManager.addListener(benchmarkListener);
-            listenerRegistered = true;
-        }
-    }
-
-    void unregisterBenchmarkListener() {
-        if (listenerRegistered) {
-            BenchmarkManager.removeListener(benchmarkListener);
-            listenerRegistered = false;
-        }
-    }
-
-    boolean requestBenchmarkStart() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.level == null || minecraft.player == null) {
-            statusMessage = Component.translatable("lc2h.config.status.need_world_for_benchmark");
-            statusColor = 0xFF5555;
-            return false;
-        }
-        BenchmarkManager.BenchmarkStatus status = BenchmarkManager.requestStart();
-        statusMessage = status.message();
-        statusColor = status.color();
-        return status.stage() == BenchmarkManager.Stage.PREPARING || status.stage() == BenchmarkManager.Stage.RUNNING;
-    }
-
-    boolean isBenchmarkRunning() {
-        return BenchmarkManager.isRunning();
-    }
-
-    void requestUserCancelFromClient(String reason) {
-        BenchmarkManager.requestUserCancelFromClient(reason);
-    }
-
-    void cancelBenchmarkFeedback(Component message, int color) {
-        statusMessage = message;
-        statusColor = color;
-    }
-
     UiState getUiState() {
         return uiState;
-    }
-
-    String getPreferredUiLocale() {
-        ConfigManager.Config cfg = ConfigManager.CONFIG != null ? ConfigManager.CONFIG : initialConfig;
-        String locale = cfg != null ? cfg.uiLocale : null;
-        if (locale == null || locale.isBlank()) {
-            return "en_us";
-        }
-        return locale.toLowerCase(Locale.ROOT).replace('-', '_');
     }
 
     void setPreferredUiLocale(String locale) {
@@ -239,20 +176,6 @@ final class Lc2hConfigController {
         return new CacheCapChange(summary);
     }
 
-    int getCurrentCacheMaxMb() {
-        ConfigManager.Config baseConfig = ConfigManager.CONFIG != null ? ConfigManager.CONFIG : initialConfig;
-        if (baseConfig == null) {
-            return clampCacheMaxMb(ConfigManager.CACHE_COMBINED_MAX_MB);
-        }
-        return clampCacheMaxMb(baseConfig.cacheCombinedMaxMB);
-    }
-
-    boolean applyToggleChange(Minecraft minecraft, boolean showStatus) {
-        ConfigManager.Config baseConfig = ConfigManager.CONFIG != null ? ConfigManager.CONFIG : initialConfig;
-        ConfigManager.Config updated = toConfig(uiState, baseConfig);
-        return applyConfig(updated, minecraft, baseConfig, showStatus);
-    }
-
     private boolean applyChanges(FormValues values, Minecraft minecraft, boolean showStatus) {
         if (values == null) {
             return false;
@@ -303,7 +226,6 @@ final class Lc2hConfigController {
         }
         if (before.cityBlendWidth != after.cityBlendWidth) return true;
         if (Double.compare(before.cityBlendSoftness, after.cityBlendSoftness) != 0) return true;
-        if (before.cityBlendClearTrees != after.cityBlendClearTrees) return true;
         if (before.cityBlendTreeSeamFix != after.cityBlendTreeSeamFix) return true;
         if (before.cityBlendTreeSeamBuffer != after.cityBlendTreeSeamBuffer) return true;
         if (Double.compare(before.treeSeamRadiusMultiplier, after.treeSeamRadiusMultiplier) != 0) return true;
@@ -393,7 +315,6 @@ final class Lc2hConfigController {
         copy.cityBlendEnabled = src.cityBlendEnabled;
         copy.cityBlendWidth = src.cityBlendWidth;
         copy.cityBlendSoftness = src.cityBlendSoftness;
-        copy.cityBlendClearTrees = src.cityBlendClearTrees;
         copy.cityBlendTreeSeamFix = src.cityBlendTreeSeamFix;
         copy.cityBlendTreeSeamBuffer = src.cityBlendTreeSeamBuffer;
         copy.treeSeamRadiusMultiplier = src.treeSeamRadiusMultiplier;
@@ -473,9 +394,7 @@ final class Lc2hConfigController {
         ConfigManager.Config c = new ConfigManager.Config();
         c.enableAsyncDoubleBlockBatcher = src.enableAsyncDoubleBlockBatcher;
         c.enableAutomaticChunkScans = src.enableAutomaticChunkScans;
-        c.rejectStructuresInCityChunks = src.rejectStructuresInCityChunks;
         c.cityStructureRejectionBufferChunks = src.cityStructureRejectionBufferChunks;
-        c.cityVerticalTerrainClearance = src.cityVerticalTerrainClearance;
         c.enableLostCitiesGenerationLock = src.enableLostCitiesGenerationLock;
         c.enableLostCitiesPartSliceCompat = src.enableLostCitiesPartSliceCompat;
         c.lostCitiesStreetGenerationMode = src.lostCitiesStreetGenerationMode;
@@ -499,7 +418,6 @@ final class Lc2hConfigController {
         c.cityBlendEnabled = src.cityBlendEnabled;
         c.cityBlendWidth = src.cityBlendWidth;
         c.cityBlendSoftness = src.cityBlendSoftness;
-        c.cityBlendClearTrees = src.cityBlendClearTrees;
         c.cityBlendTreeSeamFix = src.cityBlendTreeSeamFix;
         c.cityBlendTreeSeamBuffer = src.cityBlendTreeSeamBuffer;
         c.treeSeamRadiusMultiplier = src.treeSeamRadiusMultiplier;
@@ -552,7 +470,6 @@ final class Lc2hConfigController {
         state.cityBlendEnabled = config.cityBlendEnabled;
         state.cityBlendWidth = config.cityBlendWidth;
         state.cityBlendSoftness = config.cityBlendSoftness;
-        state.cityBlendClearTrees = config.cityBlendClearTrees;
         state.cityBlendTreeSeamFix = config.cityBlendTreeSeamFix;
         state.cityBlendTreeSeamBuffer = config.cityBlendTreeSeamBuffer;
         state.treeSeamRadiusMultiplier = clampDoubleRange(config.treeSeamRadiusMultiplier, 0.5D, 3.0D);
@@ -588,7 +505,6 @@ final class Lc2hConfigController {
         config.cityBlendEnabled = state.cityBlendEnabled;
         config.cityBlendWidth = state.cityBlendWidth;
         config.cityBlendSoftness = state.cityBlendSoftness;
-        config.cityBlendClearTrees = state.cityBlendClearTrees;
         config.cityBlendTreeSeamFix = state.cityBlendTreeSeamFix;
         config.cityBlendTreeSeamBuffer = state.cityBlendTreeSeamBuffer;
         config.treeSeamRadiusMultiplier = (float) clampDoubleRange(state.treeSeamRadiusMultiplier, 0.5D, 3.0D);
@@ -630,7 +546,6 @@ final class Lc2hConfigController {
             && a.cityBlendEnabled == b.cityBlendEnabled
             && a.cityBlendWidth == b.cityBlendWidth
             && Double.compare(a.cityBlendSoftness, b.cityBlendSoftness) == 0
-            && a.cityBlendClearTrees == b.cityBlendClearTrees
             && a.cityBlendTreeSeamFix == b.cityBlendTreeSeamFix
             && a.cityBlendTreeSeamBuffer == b.cityBlendTreeSeamBuffer
             && Double.compare(a.treeSeamRadiusMultiplier, b.treeSeamRadiusMultiplier) == 0
@@ -685,7 +600,6 @@ final class Lc2hConfigController {
         public boolean cityBlendEnabled;
         public int cityBlendWidth;
         public double cityBlendSoftness;
-        public boolean cityBlendClearTrees;
         public boolean cityBlendTreeSeamFix;
         public int cityBlendTreeSeamBuffer;
         public double treeSeamRadiusMultiplier;

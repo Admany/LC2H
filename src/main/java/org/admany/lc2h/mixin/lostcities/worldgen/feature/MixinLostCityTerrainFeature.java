@@ -21,7 +21,6 @@ import org.admany.lc2h.dev.debug.PreCaptureTargetTraceRegistry;
 import org.admany.lc2h.mixin.accessor.lostcities.BuildingInfoAccessor;
 import org.admany.lc2h.dev.diagnostics.ChunkGenTracker;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
-import org.admany.lc2h.worldgen.gpu.TerrainCorrectionGpuPipeline;
 import org.admany.lc2h.worldgen.lostcities.ChunkRoleProbe;
 import org.admany.lc2h.worldgen.lostcities.LostCitiesGenerationLocks;
 import org.admany.lc2h.worldgen.lostcities.LostCityTerrainFeatureGuards;
@@ -47,7 +46,7 @@ public class MixinLostCityTerrainFeature {
     @Unique
     private static final boolean LC2H_SKIP_INTERIOR_TERRAIN_CORRECTION =
         Boolean.parseBoolean(System.getProperty("lc2h.terrain.skipInteriorCorrection", "false"));
-    /** Keep legacy terrain correction off for natural chunks. */
+
     @Unique
     private static final boolean LC2H_PRESERVE_NATURAL_MOUNTAINS =
         Boolean.parseBoolean(System.getProperty("lc2h.terrain.preserveNaturalMountains", "true"));
@@ -73,7 +72,7 @@ public class MixinLostCityTerrainFeature {
         }
         try {
             BuildingInfo info = BuildingInfo.getBuildingInfo(coord, provider);
-            // Chunk-wide city flags do not describe individual terrain columns.
+
             if (info == null || info.hasDirectStructureAvoidance()) {
                 return false;
             }
@@ -83,12 +82,9 @@ public class MixinLostCityTerrainFeature {
                 || info.zRailCorridor) {
                 return false;
             }
-            // The density blender owns unbuilt terrain; keep correction for
-            // explicit structures and infrastructure only.
+
             return true;
         } catch (Throwable ignored) {
-            // A failed role probe must not suppress Lost Cities' own safety
-            // correction. The native path remains the conservative fallback.
             return false;
         }
     }
@@ -147,10 +143,6 @@ public class MixinLostCityTerrainFeature {
             ci.cancel();
             return;
         }
-        if (TerrainCorrectionGpuPipeline.tryCorrect(world, coord, heightmap, provider, lc2h$getDriver(), air)) {
-            ci.cancel();
-            return;
-        }
         if (!LC2H_SKIP_INTERIOR_TERRAIN_CORRECTION) {
             return;
         }
@@ -179,11 +171,6 @@ public class MixinLostCityTerrainFeature {
         NaturalHeightSampler.LevelSampler naturalHeights = NaturalHeightSampler.forLevel(region);
         if (naturalHeights != null) {
             naturalHeights.publishResidentChunk(chunk);
-            /*
-             * Do not look up a second chunk while holding Lost Cities' terrain
-             * stripe lock. Use the current resident chunk and let neighbours
-             * publish their own samples.
-             */
         }
         ChunkCoord coord = new ChunkCoord(self.provider.getType(), chunk.getPos().x, chunk.getPos().z);
 	        long now = System.currentTimeMillis();
@@ -222,32 +209,13 @@ public class MixinLostCityTerrainFeature {
             org.admany.lc2h.LC2H.LOGGER.debug("[LC2H] LostCityTerrainFeature.generate begin coord={} thread={}", coord, Thread.currentThread().getName());
 	        }
 
-        // The outer generate wrapper owns the stripe lock. Do not acquire it
-        // again here or an exception can leave the hold count behind.
-
         ChunkGenTracker.recordGenerateStart(coord);
 
-        if (AsyncChunkWarmup.shouldWarmupFromCurrentThread()
+        if (AsyncChunkWarmup.shouldWarmupFromCurrentThread(region)
             && AsyncChunkWarmup.shouldAcceptPreschedule()
             && !AsyncChunkWarmup.isPreScheduled(coord)) {
             AsyncChunkWarmup.preSchedule(self.provider, coord);
         }
-    }
-
-    /** Capture the upstream heightmap before Lost Cities' terrain pass. */
-    @Redirect(
-        method = "generate(Lnet/minecraft/server/level/WorldGenRegion;Lnet/minecraft/world/level/chunk/ChunkAccess;)V",
-        at = @At(value = "INVOKE", target = "Lmcjty/lostcities/worldgen/LostCityTerrainFeature;getHeightmap(Lmcjty/lostcities/varia/ChunkCoord;Lnet/minecraft/world/level/WorldGenLevel;)Lmcjty/lostcities/worldgen/ChunkHeightmap;"),
-        remap = false,
-        require = 1)
-    private ChunkHeightmap lc2h$captureTerrainRegion(LostCityTerrainFeature self,
-                                                       ChunkCoord coord,
-                                                       WorldGenLevel world,
-                                                       WorldGenRegion region,
-                                                       ChunkAccess chunk) {
-        ChunkHeightmap heightmap = self.getHeightmap(coord, world);
-        TerrainCorrectionGpuPipeline.captureUpstream(world, coord, heightmap, provider, chunk, air);
-        return heightmap;
     }
 
 	    @Inject(method = "generate(Lnet/minecraft/server/level/WorldGenRegion;Lnet/minecraft/world/level/chunk/ChunkAccess;)V", at = @At("RETURN"), remap = false)
@@ -255,10 +223,7 @@ public class MixinLostCityTerrainFeature {
 	        LostCityTerrainFeature self = (LostCityTerrainFeature) (Object) this;
         if (self.provider.getWorld() == null) return;
         ChunkCoord coord = new ChunkCoord(self.provider.getType(), chunk.getPos().x, chunk.getPos().z);
-	        // Mark only after Lost Cities has finished writing the terrain,
-	        // structures, and surface.  Queuing at HEAD let the server tick
-		// reconcile a partially generated heightmap, which is why snowy grass
-		// could be missed even though the final chunk had a grass surface.
+
 		ChunkPostProcessor.noteGeneratedChunk(self.provider.getType(), coord.chunkX(), coord.chunkZ());
         LostCityTerrainFeatureGuards.IN_FLIGHT_GENERATE_MS.remove(coord);
 	        LostCityTerrainFeatureGuards.markGenerated(coord, System.currentTimeMillis());

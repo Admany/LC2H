@@ -25,14 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Builds one compact mountain envelope before LC chooses multibuildings.
- * The result is shared by structure placement and the density transform. */
 public final class MountainCityReservationPlanner {
-
-    /* Terrain reservation alters Lost Cities' city predicate. Keep it opt-in
-     * until its output has visual parity across the modded terrain packs we
-     * support. The normal LC2H path still retains the safe caches and
-     * parallel planning, but never removes a native city cell. */
     private static final boolean ENABLED = Boolean.parseBoolean(
         System.getProperty("lc2h.terrain.reservation.enabled", "false"));
 
@@ -54,8 +47,6 @@ public final class MountainCityReservationPlanner {
     private static final int MAX_CACHE = Math.max(64,
         Integer.getInteger("lc2h.terrain.reservation.cacheMax", 256));
 
-    /** Boundary cells keep a little native relief so the density lattice can
-     * ease into the city floor instead of making a hard wall. */
     private static final double OUTER_SHELL_CITY_WEIGHT = doubleProperty(
         "lc2h.terrain.reservation.outerShellCityWeight", 0.82D, 0.60D, 0.95D);
     private static final double INNER_SHELL_CITY_WEIGHT = doubleProperty(
@@ -63,7 +54,7 @@ public final class MountainCityReservationPlanner {
 
     private static final ConcurrentHashMap<RegionKey, RegionPlan> CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentLinkedQueue<RegionKey> CACHE_ORDER = new ConcurrentLinkedQueue<>();
-    /* Cold regions can be requested by several worldgen workers at once. */
+
     private static final ConcurrentHashMap<RegionKey, CompletableFuture<RegionPlan>> IN_FLIGHT =
         new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> PLANNING = ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -130,8 +121,6 @@ public final class MountainCityReservationPlanner {
             CompletableFuture<RegionPlan> existing = IN_FLIGHT.putIfAbsent(key, created);
             if (existing == null) {
                 try {
-                    // Recheck after claiming the flight. A racing publisher
-                    // or lifecycle callback may already have filled the cache.
                     region = CACHE.get(key);
                     if (region == null) {
                         region = buildRegion(provider, dimension, regionX, regionZ, profile);
@@ -153,7 +142,9 @@ public final class MountainCityReservationPlanner {
             } else {
                 FLIGHT_WAITS.incrementAndGet();
                 RegionPlan ready = existing.getNow(null);
-                if (ready != null || PlannerHotPath.shouldAvoidBlocking()) {
+                if (ready == null && org.admany.lc2h.worldgen.Determinism.ON) {
+                    region = buildRegion(provider, dimension, regionX, regionZ, profile);
+                } else if (ready != null || PlannerHotPath.shouldAvoidBlocking()) {
                     region = ready;
                 } else {
                     region = existing.join();
@@ -190,14 +181,6 @@ public final class MountainCityReservationPlanner {
             .removesBuildingCell();
     }
 
-    /**
-     * Returns a reservation decision only when this region has already been
-     * published. Density and structure planning use this non blocking view so
-     * a cold reservation build cannot run Lost Cities' full height sampler
-     * while Minecraft is checking structures. A missing publication means the
-     * caller keeps Lost Cities' original decision for this query; the owning
-     * terrain path remains responsible for publishing the authoritative plan.
-     */
     public static boolean peekRemovesBuildingCell(IDimensionInfo provider,
                                                   ChunkCoord coord,
                                                   LostCityProfile profile) {
@@ -207,6 +190,9 @@ public final class MountainCityReservationPlanner {
         if (provider == null || coord == null || profile == null
             || profile.isSpace() || profile.isSpheres()) {
             return false;
+        }
+        if (org.admany.lc2h.worldgen.Determinism.ON) {
+            return removesBuildingCell(provider, coord, profile);
         }
         RegionKey key = new RegionKey(provider, coord.dimension(),
             Math.floorDiv(coord.chunkX(), REGION_SIDE),
@@ -262,8 +248,6 @@ public final class MountainCityReservationPlanner {
         boolean[] elevated = new boolean[cells];
         boolean[] baseCity = new boolean[cells];
 
-    /* Heights in the halo identify one connected landform. Raw city checks stay
-     * inside the owned 32x32 cells because the halo cannot reserve structures. */
         for (int gz = 0; gz < GRID_SIDE; gz++) {
             int chunkZ = originZ + gz - HALO;
             for (int gx = 0; gx < GRID_SIDE; gx++) {
@@ -392,8 +376,6 @@ public final class MountainCityReservationPlanner {
         return new RegionPlan(result);
     }
 
-    /** Grows one connected patch so selection cannot jump to a second peak or
-     * leave isolated one-cell islands. */
     static boolean[] compactSelection(boolean[] eligible, int[] heights, int side, int budget) {
         if (eligible == null || heights == null || eligible.length != heights.length
             || eligible.length != side * side || budget <= 0) {
@@ -606,8 +588,7 @@ public final class MountainCityReservationPlanner {
                     || heights[sideB] < MIN_TUNNEL_COVER) {
                     return false;
                 }
-    /* City route and wall cells must fit inside the reservation. Natural cells
-     * do not consume the city budget, but stay in the envelope for side walls. */
+
                 if (baseCity[current] && !selected[current]) {
                     return false;
                 }
@@ -649,8 +630,6 @@ public final class MountainCityReservationPlanner {
         }
     }
 
-    /** A tunnel is valid only when its route has terrain on both sides and
-     * reaches a portal inside the halo. */
     private static boolean tunnelExit(int startX,
                                       int startZ,
                                       boolean alongX,

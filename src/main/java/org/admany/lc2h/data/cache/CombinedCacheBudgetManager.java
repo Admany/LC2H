@@ -6,7 +6,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class CombinedCacheBudgetManager {
-
     private static final AtomicBoolean ENFORCE = new AtomicBoolean(true);
     private static final AtomicLong MAX_BYTES = new AtomicLong(512L * 1024L * 1024L);
     private static final AtomicBoolean EVICTING = new AtomicBoolean(false);

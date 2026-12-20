@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class DeferredTreeSavedData extends SavedData {
-
     private static final String DATA_NAME = "lc2h_deferred_trees";
     private static final String TAG_TREES = "trees";
     private static final String TAG_POS = "pos";

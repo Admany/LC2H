@@ -8,7 +8,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(PoiManager.class)
 public class MixinPoiManagerSuppressError {
-
     @Redirect(
             method = "*",
             at = @At(

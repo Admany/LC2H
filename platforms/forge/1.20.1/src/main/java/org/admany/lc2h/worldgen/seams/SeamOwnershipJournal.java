@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class SeamOwnershipJournal {
-
     private static final AtomicBoolean OVERFLOW_LOGGED = new AtomicBoolean(false);
     private static final AtomicBoolean APPLY_FAIL_LOGGED = new AtomicBoolean(false);
 
@@ -58,10 +57,6 @@ public final class SeamOwnershipJournal {
         beginPass(region, region == null ? null : region.getCenter());
     }
 
-    public static void beginBiomeDecorationPass(WorldGenRegion region, int ownerChunkX, int ownerChunkZ) {
-        beginPass(region, new net.minecraft.world.level.ChunkPos(ownerChunkX, ownerChunkZ));
-    }
-
     private static void beginPass(WorldGenRegion region, net.minecraft.world.level.ChunkPos ownerChunk) {
         if (!enabled() || region == null) {
             return;
@@ -87,10 +82,6 @@ public final class SeamOwnershipJournal {
 
     public static void endLostCityPass(WorldGenRegion region) {
         endPass(region, region == null ? null : region.getCenter());
-    }
-
-    public static void endBiomeDecorationPass(WorldGenRegion region, int ownerChunkX, int ownerChunkZ) {
-        endPass(region, new net.minecraft.world.level.ChunkPos(ownerChunkX, ownerChunkZ));
     }
 
     private static void endPass(WorldGenRegion region, net.minecraft.world.level.ChunkPos ownerChunk) {
@@ -235,6 +226,11 @@ public final class SeamOwnershipJournal {
     private static ServerLevel resolveServerLevel(WorldGenRegion region) {
         if (region == null) {
             return null;
+        }
+
+        try {
+            return region.getLevel();
+        } catch (Throwable ignored) {
         }
         try {
             java.lang.reflect.Method method = region.getClass().getMethod("getServerLevel");

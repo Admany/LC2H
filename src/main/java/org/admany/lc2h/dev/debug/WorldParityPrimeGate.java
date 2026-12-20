@@ -4,7 +4,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class WorldParityPrimeGate {
-
     private static final AtomicInteger ACTIVE_PRIMES = new AtomicInteger();
     private static final AtomicLong GLOBAL_TODO_SUPPRESSIONS = new AtomicLong();
 
@@ -23,14 +22,6 @@ public final class WorldParityPrimeGate {
 
     public static boolean isActive() {
         return ACTIVE_PRIMES.get() > 0;
-    }
-
-    public static int activeCount() {
-        return ACTIVE_PRIMES.get();
-    }
-
-    public static void recordGlobalTodoSuppressed() {
-        GLOBAL_TODO_SUPPRESSIONS.incrementAndGet();
     }
 
     public static String diagnostics() {

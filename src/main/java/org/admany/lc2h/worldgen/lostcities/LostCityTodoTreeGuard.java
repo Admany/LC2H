@@ -13,7 +13,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class LostCityTodoTreeGuard {
-
     private static final int REQUIRED_BLOCK_RADIUS = Math.max(2,
         Integer.getInteger("lc2h.todoSapling.requiredBlockRadius", 8));
     private static final int MAX_REQUEUE_ATTEMPTS = Math.max(1,
@@ -84,12 +83,12 @@ public final class LostCityTodoTreeGuard {
             return;
         }
         BlockState current = chunk.getBlockState(immutablePos);
-        if (!(current.getBlock() instanceof SaplingBlock currentSapling)) {
+        if (current.getBlock() != sapling) {
             RETRIES.remove(new TodoKey(WorldGenScope.dimension(level), immutablePos.asLong()));
             DROPPED_STALE.incrementAndGet();
             return;
         }
-        advanceOrRequeue(currentSapling, level, immutablePos, state, random);
+        advanceOrRequeue(sapling, level, immutablePos, state, random);
     }
 
     public static void clearDimension(ServerLevel level) {
@@ -165,7 +164,7 @@ public final class LostCityTodoTreeGuard {
                 return;
             }
             BlockState current = chunk.getBlockState(pos);
-            if (!(current.getBlock() instanceof SaplingBlock sapling)) {
+            if (!(current.getBlock() instanceof SaplingBlock sapling) || sapling != state.getBlock()) {
                 RETRIES.remove(new TodoKey(WorldGenScope.dimension(queuedLevel), pos.asLong()));
                 DROPPED_STALE.incrementAndGet();
                 return;

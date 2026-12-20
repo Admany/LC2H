@@ -1,6 +1,5 @@
 package org.admany.lc2h.worldgen.lostcities;
 
-import mcjty.lostcities.varia.ChunkCoord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
@@ -17,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class TreeCompatTracker {
-
     public enum HookState {
         UNAVAILABLE,
         AVAILABLE_UNSEEN,
@@ -69,24 +67,10 @@ public final class TreeCompatTracker {
         HOOKS.put(id, new HookRecord(id, target, state, note));
     }
 
-    public static void markHookAvailable(String id, String note) {
-        HookRecord record = HOOKS.get(id);
-        if (record != null) {
-            record.markAvailable(note);
-        }
-    }
-
     public static void markHookObserved(String id) {
         HookRecord record = HOOKS.get(id);
         if (record != null) {
             record.markObserved();
-        }
-    }
-
-    public static void markHookBlocked(String id, String note) {
-        HookRecord record = HOOKS.get(id);
-        if (record != null) {
-            record.markBlocked(note);
         }
     }
 
@@ -105,10 +89,6 @@ public final class TreeCompatTracker {
         APPLIED.get(effective).incrementAndGet();
     }
 
-    /**
-     * Stable counters for runtime compatibility harnesses. This avoids parsing
-     * human diagnostics while keeping the production placement path untouched.
-     */
     public static long captureCount(DeferredTreeCaptureContext.CaptureSource source) {
         DeferredTreeCaptureContext.CaptureSource effective = source == null
             ? DeferredTreeCaptureContext.CaptureSource.VANILLA_TREE
@@ -133,11 +113,6 @@ public final class TreeCompatTracker {
     public static void recordMidgardTrunkPostpass() {
         MIDGARD_TRUNK_POSTPASS_OBSERVED.incrementAndGet();
         markHookObserved("midgard.structure_trunk_postpass");
-    }
-
-    public static boolean hasPendingMidgardStructureBlocker() {
-        HookRecord record = HOOKS.get("midgard.structure_trunk_postpass");
-        return record != null && record.state() != HookState.OBSERVED;
     }
 
     public static List<String> summaryLines() {
@@ -205,14 +180,6 @@ public final class TreeCompatTracker {
         return DeferredTreeCaptureContext.CaptureSource.TREEPLACER;
     }
 
-    public static String beginMidgardStructureBlocker(BlockPos origin, ResourceKey<Level> dim, long seed) {
-        markHookBlocked(
-            "midgard.structure_trunk_postpass",
-            "observed post-pass without proven full outer placement boundary; origin=" + formatOrigin(origin, dim, seed));
-        recordFallback(FallbackReason.UNSUPPORTED_MIDGARD_STRUCTURE);
-        return formatOrigin(origin, dim, seed);
-    }
-
     private static String sourceSummary(EnumMap<?, AtomicLong> values) {
         List<String> parts = new ArrayList<>();
         for (var entry : values.entrySet()) {
@@ -246,15 +213,6 @@ public final class TreeCompatTracker {
         } catch (Throwable ignored) {
             record.markUnavailable(className + " not present in active runtime");
         }
-    }
-
-    private static String formatOrigin(BlockPos origin, ResourceKey<Level> dim, long seed) {
-        String dimId = dim == null || dim.location() == null ? "unknown" : dim.location().toString();
-        if (origin == null) {
-            return "dim=" + dimId + ",seed=" + seed + ",origin=unknown";
-        }
-        return "dim=" + dimId + ",seed=" + seed + ",origin=" + origin.getX() + "," + origin.getY() + "," + origin.getZ()
-            + ",chunk=" + new ChunkCoord(dim, origin.getX() >> 4, origin.getZ() >> 4);
     }
 
     private static final class HookRecord {
@@ -304,16 +262,6 @@ public final class TreeCompatTracker {
                 }
             } else {
                 state = HookState.OBSERVED;
-            }
-        }
-
-        private synchronized void markBlocked(String note) {
-            if (state == HookState.OBSERVED) {
-                return;
-            }
-            state = HookState.BLOCKED;
-            if (note != null && !note.isBlank()) {
-                this.note = note;
             }
         }
 

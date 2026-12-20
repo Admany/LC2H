@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class MultiChunkPlanningCache {
-
     private static final ThreadLocal<Context> CONTEXT = new ThreadLocal<>();
     private static final LongAdder PLANS = new LongAdder();
     private static final LongAdder OCCUPIED_HITS = new LongAdder();

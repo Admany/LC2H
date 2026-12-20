@@ -24,7 +24,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 public final class ChunkGenTracker {
-
     private static final int MAX_EVENTS = Integer.getInteger("lc2h.chunkinfo.events", 6);
     private static final long MAX_AGE_MS = Long.getLong("lc2h.chunkinfo.maxAgeMs", 30L * 60L * 1000L);
     private static final ConcurrentHashMap<ChunkCoord, ChunkGenTrace> TRACE = new ConcurrentHashMap<>();
@@ -52,11 +51,6 @@ public final class ChunkGenTracker {
         TOTAL_GENERATE_END.increment();
         record(coord, "generate-end", null);
         recordPriority(coord);
-    }
-
-    public static void recordGenerateSkip(ChunkCoord coord, String reason) {
-        TOTAL_GENERATE_SKIP.increment();
-        record(coord, "generate-skip", reason);
     }
 
     public static void recordBuildingInfo(BuildingInfo info) {
@@ -100,46 +94,6 @@ public final class ChunkGenTracker {
                 record(coord, "multichunk-integrated", detail);
             }
         }
-    }
-
-    public static String buildReport(ChunkCoord coord) {
-        if (coord == null) {
-            return "LC2H chunkinfo: invalid coord";
-        }
-        ChunkGenSnapshot snapshot = snapshot(coord);
-        if (snapshot == null) {
-            return "LC2H chunkinfo: no data for " + coord;
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("LC2H chunkinfo for ").append(coord).append('\n');
-        sb.append("generate-start=").append(snapshot.generateStartCount)
-            .append(" generate-end=").append(snapshot.generateEndCount)
-            .append(" generate-skip=").append(snapshot.generateSkipCount)
-            .append(" building-info=").append(snapshot.buildingInfoCount)
-            .append('\n');
-        if (snapshot.lastBuildingDetail != null) {
-            sb.append("last building-info: ").append(snapshot.lastBuildingDetail).append('\n');
-        }
-        if (snapshot.events.isEmpty()) {
-            sb.append("events: none");
-            return sb.toString();
-        }
-        sb.append("events (latest ").append(snapshot.events.size()).append("):");
-        long now = System.currentTimeMillis();
-        for (ChunkGenEvent event : snapshot.events) {
-            long ageSec = Math.max(0L, (now - event.timeMs()) / 1000L);
-            sb.append('\n')
-                .append("- [").append(TIME_FORMAT.format(Instant.ofEpochMilli(event.timeMs()))).append(", ")
-                .append(ageSec).append("s ago] ")
-                .append(event.event());
-            if (event.thread() != null && !event.thread().isBlank()) {
-                sb.append(" thread=").append(event.thread());
-            }
-            if (event.detail() != null && !event.detail().isBlank()) {
-                sb.append(" ").append(event.detail());
-            }
-        }
-        return sb.toString();
     }
 
     public static Component buildReportComponent(ChunkCoord coord) {

@@ -22,7 +22,6 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 
-
 public final class StallDetector {
     private static final long DEFAULT_THRESHOLD_MS = 10_000L;
     private static final long WATCHER_PERIOD_MS = 1_000L;
@@ -70,7 +69,7 @@ public final class StallDetector {
         if (server == null) return;
         long now = System.currentTimeMillis();
         try {
-            new StallDetector(server, 0).writeStallDump(now, 0); 
+            new StallDetector(server, 0).writeStallDump(now, 0);
         } catch (Throwable t) {
             LC2H.LOGGER.error("[LC2H] Failed to trigger manual stall dump: {}", t.getMessage(), t);
         }
@@ -134,7 +133,6 @@ public final class StallDetector {
                     }
                 }
             }
-
         } catch (Throwable t) {
             LC2H.LOGGER.error("[LC2H] Error in StallDetector watchdog: {}", t.getMessage(), t);
         }
@@ -157,7 +155,6 @@ public final class StallDetector {
         sb.append("Time: ").append(Instant.ofEpochMilli(now)).append(" (UTC)\n");
         sb.append("Main thread heartbeat age (ms): ").append(diffMs).append("\n\n");
 
-
         sb.append("== LC2H DIAGNOSTICS SNAPSHOT ==\n");
         try {
             sb.append("AsyncChunkWarmup.regionBufferSize = ").append(org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup.getRegionBufferSize()).append('\n');
@@ -168,7 +165,6 @@ public final class StallDetector {
 
         try {
             sb.append("AsyncMultiChunkPlanner.plannedCount = ").append(org.admany.lc2h.worldgen.async.planner.AsyncMultiChunkPlanner.getPlannedCount()).append('\n');
-            sb.append("AsyncMultiChunkPlanner.gpuCacheSize = ").append(org.admany.lc2h.worldgen.async.planner.AsyncMultiChunkPlanner.getGpuDataCacheSize()).append('\n');
         } catch (Throwable ignored) {}
 
         try {
@@ -191,11 +187,16 @@ public final class StallDetector {
         } catch (Throwable ignored) {}
 
         try {
-            sb.append("TweaksActorSystem.inFlight = ").append(org.admany.lc2h.tweaks.TweaksActorSystem.getInFlightCount()).append('\n');
+            sb.append("TweaksActorSystem.inFlight = ").append(org.admany.lc2h.concurrency.pipeline.TweaksActorSystem.getInFlightCount()).append('\n');
         } catch (Throwable ignored) {}
 
         try {
             sb.append("FloatingVegetationRemover.pendingScans = ").append(org.admany.lc2h.util.chunk.ChunkPostProcessor.getPendingScanCount()).append('\n');
+        } catch (Throwable ignored) {}
+
+        try {
+            sb.append("CityShiftField = ").append(org.admany.lc2h.worldgen.terrain.CityShiftField.diagnostics()).append('\n');
+            sb.append("DHCompat = ").append(org.admany.lc2h.compat.DHCompat.diagnostics()).append('\n');
         } catch (Throwable ignored) {}
 
         sb.append('\n');
@@ -206,17 +207,14 @@ public final class StallDetector {
         boolean lockedSynchronizers = true;
         ThreadInfo[] infos = tm.dumpAllThreads(lockedMonitors, lockedSynchronizers);
         for (ThreadInfo ti : infos) {
-            sb.append(ti.toString());
-            sb.append(System.lineSeparator());
+            ThreadDumpFormatter.append(sb, ti);
         }
-
 
         try {
             long tick = server.getTickCount();
             sb.append("\nServer tick count: ").append(tick).append('\n');
         } catch (Throwable ignored) {}
 
-        // Safe write
         Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
         LC2H.LOGGER.warn("[LC2H] Wrote LC2H stall diagnostics to {}", out.toAbsolutePath());
     }

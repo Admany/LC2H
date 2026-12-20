@@ -6,7 +6,6 @@ import net.minecraft.world.phys.Vec3;
 import org.admany.lc2h.LC2H;
 
 public class PlayerPOVChecker {
-
     static boolean isChunkInPOV(double originX,
                                 double originZ,
                                 double dirX,
@@ -76,12 +75,4 @@ public class PlayerPOVChecker {
         }
     }
 
-    public static boolean isChunkInAnyPlayerPOV(Iterable<? extends Player> players, ChunkPos chunkPos) {
-        for (Player player : players) {
-            if (isChunkInPOV(player, chunkPos)) {
-                return true;
-            }
-        }
-        return false;
-    }
 }

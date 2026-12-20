@@ -7,10 +7,8 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 
-
 public final class ChatMessenger {
-
-    private static final int COLOR_PREFIX = 0x2CB0FF; 
+    private static final int COLOR_PREFIX = 0x2CB0FF;
     private static final int COLOR_PRIMARY = 0x8CD6FF;
     private static final int COLOR_SUCCESS = 0x7CFC89;
     private static final int COLOR_WARN = 0xFFD166;

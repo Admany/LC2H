@@ -35,10 +35,6 @@ public class MixinChunkGeneratorSkipStructures {
                                                  CallbackInfo ci) {
         CriticalMixinHookValidator.markObserved(CriticalMixinHookValidator.CHUNK_GENERATOR_STRUCTURE_GUARD);
         lc2h$prewarmTerrainBlend(structureManager, chunk);
-        /*
-         * Leave discovery alone. The complete StructureStart is checked later,
-         * once its real bounding box is available.
-         */
     }
 
     private static void lc2h$prewarmTerrainBlend(StructureManager structureManager,
@@ -69,9 +65,7 @@ public class MixinChunkGeneratorSkipStructures {
             int chunkX = chunk.getPos().x;
             int chunkZ = chunk.getPos().z;
             CityShiftField.prewarm(context, chunkX, chunkZ);
-            /* A block interpolation at a 32-chunk region edge samples the
-             * neighbouring immutable plan.  Request only those boundary
-             * regions; ordinary chunks remain one deduplicated prewarm. */
+
             int localX = Math.floorMod(chunkX, 32);
             int localZ = Math.floorMod(chunkZ, 32);
             if (localX == 0) CityShiftField.prewarm(context, chunkX - 1, chunkZ);
@@ -79,7 +73,6 @@ public class MixinChunkGeneratorSkipStructures {
             if (localZ == 0) CityShiftField.prewarm(context, chunkX, chunkZ - 1);
             if (localZ == 31) CityShiftField.prewarm(context, chunkX, chunkZ + 1);
         } catch (Throwable ignored) {
-            // Prewarming is advisory. Vanilla generation remains authoritative.
         }
     }
 }

@@ -9,21 +9,15 @@ import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import java.util.Map;
 
 public final class MidgardTreeCaptureHooks {
-
-    // Explicit harness-only trace. It is off in normal clients/servers and
-    // gives compatibility tests a reason code without hot-path logging.
     private static final boolean TEST_TRACE = Boolean.getBoolean("lc2h.shadowtest.traceMidgard");
     private static final ThreadLocal<String> TEST_TRACE_RESULT = new ThreadLocal<>();
 
     private MidgardTreeCaptureHooks() {
     }
 
-    public static boolean shouldRejectFeaturePlacement(FeaturePlaceContext<?> context) {
-        return decisionForFeaturePlacement(context) == TreeCapturePolicy.Decision.REJECT;
-    }
-
     public static TreeCapturePolicy.Decision decisionForFeaturePlacement(FeaturePlaceContext<?> context) {
-        if (context == null || context.level() == null || context.origin() == null) {
+        if (context == null || context.level() == null || context.origin() == null
+            || org.admany.lc2h.compat.seedgen.SeedGenerationCompat.isSyntheticWorld(context.level())) {
             return TreeCapturePolicy.Decision.PASS_THROUGH;
         }
         return TreeCapturePolicy.decideAt(context.level().getLevel(), context.origin(), 16);
@@ -104,8 +98,5 @@ public final class MidgardTreeCaptureHooks {
 
     public static void observeStructurePostPass(Map<BlockPos, BlockState> trunkPositions, WorldGenLevel level) {
         TreeCompatTracker.recordMidgardTrunkPostpass();
-        // This post-pass also runs for ordinary Midgard trees outside LC2H's capture
-        // policy.  It is an observation point, not proof that a deferred replay is
-        // required. Capture is owned by the outer feature boundary above.
     }
 }

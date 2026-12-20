@@ -3,13 +3,6 @@ package org.admany.lc2h.worldgen.lostcities;
 import mcjty.lostcities.worldgen.IDimensionInfo;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
-/**
- * Retired compatibility shim for the old blanket terrain-clearing experiment.
- * Native Lost Cities {@code correctTerrainShape} is height-aware and can place
- * appropriate underground highways. Clearing every city column above the road
- * level destroys that information and flattens hills, so this method is kept
- * intentionally inert for old callers/configs.
- */
 public final class CityTerrainClearance {
     private CityTerrainClearance() {
     }

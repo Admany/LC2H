@@ -9,7 +9,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 
 public class AsyncNoiseGenerator {
-
     private static final ResourceKey<net.minecraft.world.level.Level> OVERWORLD =
         ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION, ResourceLocation.withDefaultNamespace("overworld"));
 

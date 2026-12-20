@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.Locale;
 
 public final class ShadowBlockMutationApplier {
-
     private static final int MAX_MUTATIONS_PER_TICK = Math.max(64, Integer.getInteger("lc2h.shadowApply.max_mutations_per_tick", 768));
     private static final int MAX_CHUNKS_PER_TICK = Math.max(1, Integer.getInteger("lc2h.shadowApply.max_chunks_per_tick", 8));
     private static final TicketType<ChunkPos> LC2H_SHADOW_TICKET =
@@ -104,7 +103,7 @@ public final class ShadowBlockMutationApplier {
         private final java.util.concurrent.ConcurrentLinkedQueue<ChunkShadowMutationPlan> plans = new java.util.concurrent.ConcurrentLinkedQueue<>();
         private final AtomicInteger remaining = new AtomicInteger();
         private final AtomicBoolean queued = new AtomicBoolean();
-        /** Pin the destination while a captured tree batch is being applied. */
+
         private final AtomicBoolean retainsChunkTicket = new AtomicBoolean(false);
         private final AtomicBoolean chunkTicketHeld = new AtomicBoolean(false);
         private ChunkShadowMutationPlan activePlan;
@@ -317,7 +316,6 @@ public final class ShadowBlockMutationApplier {
         }
     }
 
-    /** Keep one queue token for all slices targeting a chunk. */
     private static void offerChunkBatch(ChunkMutationBatch batch) {
         if (batch != null && batch.queued.compareAndSet(false, true)) {
             QUEUE.offer(batch);
@@ -334,7 +332,6 @@ public final class ShadowBlockMutationApplier {
         DRAIN_SCHEDULED.set(false);
         int remainingMutations = MAX_MUTATIONS_PER_TICK;
         if (ServerTickLoad.getElapsedMsInCurrentTick() >= 12.0D) {
-            // Allow two small tree slices when the tick still has headroom.
             remainingMutations = Math.min(remainingMutations, 192);
         }
         int processedChunks = 0;

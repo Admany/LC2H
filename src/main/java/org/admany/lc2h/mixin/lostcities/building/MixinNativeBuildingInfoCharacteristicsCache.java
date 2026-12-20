@@ -1,5 +1,6 @@
 package org.admany.lc2h.mixin.lostcities.building;
 
+import org.admany.lc2h.util.runtime.BuildingFlightKey;
 import mcjty.lostcities.api.LostChunkCharacteristics;
 import mcjty.lostcities.varia.ChunkCoord;
 import mcjty.lostcities.worldgen.IDimensionInfo;
@@ -20,13 +21,12 @@ import java.util.concurrent.locks.ReentrantLock;
 
 @Mixin(value = BuildingInfo.class, remap = false)
 public abstract class MixinNativeBuildingInfoCharacteristicsCache {
-
     @Unique
     private static final boolean LC2H_NATIVE_CHARACTERISTICS_CACHE =
         Boolean.parseBoolean(System.getProperty("lc2h.nativeCharacteristicsCache.enabled", "true"));
 
     @Unique
-    private static final ThreadLocal<Set<FlightKey>> LC2H_NATIVE_CHARACTERISTICS_OWNERS =
+    private static final ThreadLocal<Set<BuildingFlightKey>> LC2H_NATIVE_CHARACTERISTICS_OWNERS =
         ThreadLocal.withInitial(HashSet::new);
 
     @Shadow
@@ -79,7 +79,7 @@ public abstract class MixinNativeBuildingInfoCharacteristicsCache {
         CompletableFuture<LostChunkCharacteristics> existing =
             scope.nativeCharacteristicFlights.putIfAbsent(coord, created);
         if (existing != null) {
-            FlightKey key = new FlightKey(scope, coord);
+            BuildingFlightKey key = new BuildingFlightKey(scope, coord);
             if (LC2H_NATIVE_CHARACTERISTICS_OWNERS.get().contains(key)) {
                 return lc2h$nativeResolve(coord, provider);
             }
@@ -89,8 +89,8 @@ public abstract class MixinNativeBuildingInfoCharacteristicsCache {
             return lc2h$nativeResolve(coord, provider);
         }
 
-        FlightKey ownerKey = new FlightKey(scope, coord);
-        Set<FlightKey> owners = LC2H_NATIVE_CHARACTERISTICS_OWNERS.get();
+        BuildingFlightKey ownerKey = new BuildingFlightKey(scope, coord);
+        Set<BuildingFlightKey> owners = LC2H_NATIVE_CHARACTERISTICS_OWNERS.get();
         owners.add(ownerKey);
         try {
             LostChunkCharacteristics resolved = lc2h$nativeResolve(coord, provider);
@@ -150,8 +150,6 @@ public abstract class MixinNativeBuildingInfoCharacteristicsCache {
         ReentrantLock lock = scope.buildingLocks.computeIfAbsent(coord, ignored -> new ReentrantLock());
         long waitStartNs = System.nanoTime();
         if (!lock.tryLock()) {
-            // Do not make a server or cooperative generation worker wait for a
-            // different worker that is constructing this coordinate.
             BuildingInfo created = lc2h$invokeCreate(coord, provider);
             BuildingInfo published = scope.buildingInfo.putIfAbsent(coord, created);
             return published == null ? created : published;
@@ -196,7 +194,4 @@ public abstract class MixinNativeBuildingInfoCharacteristicsCache {
         }
     }
 
-    @Unique
-    private record FlightKey(BuildingInfoCacheScope scope, ChunkCoord coord) {
-    }
 }

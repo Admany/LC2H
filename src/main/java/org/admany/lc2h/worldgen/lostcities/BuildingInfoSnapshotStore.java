@@ -7,16 +7,14 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import org.admany.lc2h.util.cache.CachePruneGate;
 
 public final class BuildingInfoSnapshotStore {
     private static final long TTL_MS = Math.max(5_000L,
         Long.getLong("lc2h.buildingInfoSnapshot.ttlMs", TimeUnit.MINUTES.toMillis(10)));
-    private static final int PRUNE_EVERY = Math.max(128,
-        Integer.getInteger("lc2h.buildingInfoSnapshot.pruneEvery", 512));
+    private static final CachePruneGate PRUNE_GATE = new CachePruneGate(Math.min(TTL_MS, 30_000L));
 
     private static final ConcurrentHashMap<ChunkCoord, Snapshot> SNAPSHOTS = new ConcurrentHashMap<>();
-    private static final AtomicInteger OP_COUNTER = new AtomicInteger();
 
     private BuildingInfoSnapshotStore() {
     }
@@ -111,11 +109,9 @@ public final class BuildingInfoSnapshotStore {
     }
 
     private static void maybePrune(long now) {
-        int local = OP_COUNTER.incrementAndGet();
-        if (local < PRUNE_EVERY) {
+        if (!PRUNE_GATE.tryAcquire(now)) {
             return;
         }
-        OP_COUNTER.set(0);
         for (Map.Entry<ChunkCoord, Snapshot> entry : SNAPSHOTS.entrySet()) {
             Snapshot snapshot = entry.getValue();
             if (snapshot != null && !isFresh(snapshot, now)) {

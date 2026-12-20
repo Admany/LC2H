@@ -12,16 +12,8 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.Locale;
 
-/**
- * Prevent hard-crashes during BuildingInfo construction when an asset pack references
- * a missing/typo'd building/part id (e.g. *_0_1_1, structurebundel).
- *
- * It does not repair the pack. It keeps a missing asset from causing partial
- * generation and repeated retries.
- */
 @Mixin(value = mcjty.lostcities.worldgen.lost.BuildingInfo.class, remap = false)
 public abstract class MixinBuildingInfoSafeGetOrThrow {
-
     @Redirect(
         method = "<init>",
         at = @At(
@@ -34,7 +26,6 @@ public abstract class MixinBuildingInfoSafeGetOrThrow {
             return null;
         }
 
-        // First try a warn-only lookup to avoid the throw path.
         ILostCityAsset value = (ILostCityAsset) registry.getOrWarn(world, name);
         if (value != null) {
             return value;
@@ -48,14 +39,11 @@ public abstract class MixinBuildingInfoSafeGetOrThrow {
             }
         }
 
-        // Use a stable fallback so BuildingInfo can finish instead of retrying
-        // and producing overlapping or partial results.
         try {
             if (registry == AssetRegistries.BUILDINGS) {
                 return AssetRegistries.BUILDINGS.getOrWarn(world, "building1");
             }
             if (registry == AssetRegistries.PARTS) {
-                // Minimal/no-op-ish part for missing pieces.
                 ILostCityAsset part = AssetRegistries.PARTS.getOrWarn(world, "street_none");
                 if (part != null) {
                     return part;
@@ -65,7 +53,6 @@ public abstract class MixinBuildingInfoSafeGetOrThrow {
         } catch (Throwable ignored) {
         }
 
-        // Keep behavior consistent: throw if we can't safely recover.
         LC2H.LOGGER.warn("[LC2H] Missing LostCities asset referenced during BuildingInfo init: {}", name);
         throw new RuntimeException("Error getting resource " + (name == null ? "<null>" : name) + "!");
     }
@@ -92,7 +79,6 @@ public abstract class MixinBuildingInfoSafeGetOrThrow {
             path = s.substring(colon + 1);
         }
 
-        // Strip trailing _<number> segments up to 3 times.
         String stripped3 = lc2h$stripTrailingNumbers(path, 3);
         if (!stripped3.equals(path)) {
             return lc2h$withNs(ns, stripped3);

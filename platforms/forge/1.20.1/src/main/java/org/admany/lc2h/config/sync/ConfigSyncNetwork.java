@@ -19,7 +19,6 @@ import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Supplier;
 
-
 public final class ConfigSyncNetwork {
     private static final Logger LOGGER = LogManager.getLogger(ConfigSyncNetwork.class);
     private static final String PROTOCOL = "1";
@@ -159,7 +158,6 @@ public final class ConfigSyncNetwork {
             return false;
         }
     }
-
 
     public record Payload(byte[] data) {
         public static void encode(Payload msg, net.minecraft.network.FriendlyByteBuf buf) {

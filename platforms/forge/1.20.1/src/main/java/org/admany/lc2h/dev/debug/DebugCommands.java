@@ -1,6 +1,5 @@
 package org.admany.lc2h.dev.debug;
 
-import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
@@ -9,35 +8,26 @@ import com.mojang.brigadier.suggestion.SuggestionProvider;
 import mcjty.lostcities.config.LostCityProfile;
 import mcjty.lostcities.config.ProfileSetup;
 import mcjty.lostcities.setup.Config;
-import mcjty.lostcities.setup.Registration;
-import mcjty.lostcities.varia.ChunkCoord;
-import mcjty.lostcities.worldgen.IDimensionInfo;
 import mcjty.lostcities.worldgen.lost.BuildingInfo;
 import mcjty.lostcities.worldgen.lost.City;
 import mcjty.lostcities.worldgen.lost.MultiChunk;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.concurrency.async.AsyncManager;
-import org.admany.lc2h.concurrency.async.Priority;
 import org.admany.lc2h.data.cache.FeatureCache;
 import org.admany.lc2h.data.cache.LostCitiesCacheBridge;
-import org.admany.lc2h.dev.benchmark.LostCityKernelBenchmark;
 import org.admany.lc2h.dev.diagnostics.BuildingInfoDiagnostics;
 import org.admany.lc2h.dev.diagnostics.CriticalMixinHookValidator;
 import org.admany.lc2h.dev.diagnostics.LifecycleTortureTracker;
 import org.admany.lc2h.dev.diagnostics.Lc2hTimingRegistry;
-import org.admany.lc2h.mixin.accessor.lostcities.MultiChunkAccessor;
 import org.admany.lc2h.util.log.ChatMessenger;
 import org.admany.lc2h.worldgen.async.planner.AsyncMultiChunkPlanner;
 import org.admany.lc2h.worldgen.async.planner.AsyncBuildingInfoPlanner;
 import org.admany.lc2h.worldgen.async.planner.PlannerBatchQueue;
-import org.admany.lc2h.worldgen.async.snapshot.MultiChunkSnapshot;
 import org.admany.lc2h.worldgen.dag.LostCityDagScheduler;
 import org.admany.lc2h.worldgen.apply.ShadowMutationTraceRegistry;
 import org.admany.lc2h.worldgen.lostcities.ChunkRoleProbe;
@@ -86,72 +76,14 @@ public class DebugCommands {
         return 1;
     }
 
-    private static int applyBlendSettings(CommandContext<CommandSourceStack> context,
-                                          org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings settings) {
-        ChatMessenger.success(context.getSource(), "Shift field: " + settings.describe());
-        emitDiagnosticLine(context.getSource(),
-            "Caches were dropped. Already-generated chunks keep their old shape - "
-                + "regenerate or fly to fresh terrain to see this setting.");
-        return 1;
-    }
-
     public static void appendTo(LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(Commands.literal("cache")
-                .requires(source -> source.hasPermission(2))
-                .executes(context -> {
-                    FeatureCache.CacheStats stats = FeatureCache.snapshot();
-                    long local = stats.localEntries();
-                    Long distributed = stats.quantifiedEntries();
-                    long memoryMB = FeatureCache.getMemoryUsageMB();
-                    boolean pressure = FeatureCache.isMemoryPressureHigh();
-
-                    Component entries = distributed != null
-                        ? Component.translatable("lc2h.dev.cache.entries_total", local + distributed, local, distributed)
-                        : Component.translatable("lc2h.dev.cache.entries_local", local);
-                    Component pressureLabel = Component.translatable(pressure
-                        ? "lc2h.dev.cache.pressure.high"
-                        : "lc2h.dev.cache.pressure.normal");
-                    Component memoryLine = Component.translatable("lc2h.dev.cache.memory_line", memoryMB, pressureLabel);
-
-                    ChatMessenger.info(context.getSource(), Component.empty().append(entries).append(Component.literal(" | ")).append(memoryLine));
-                    return 1;
-                }))
-            .then(Commands.literal("clearcache")
-                .executes(context -> {
-                    FeatureCache.CacheStats cleared = FeatureCache.clear();
-                    long local = cleared.localEntries();
-                    Long distributed = cleared.quantifiedEntries();
-                    ChatMessenger.success(context.getSource(), distributed != null
-                        ? Component.translatable("lc2h.dev.cache.cleared_with_distributed", local, distributed)
-                        : Component.translatable("lc2h.dev.cache.cleared", local));
-                    return 1;
-                })
-                .then(Commands.literal("disk")
-                    .executes(context -> {
-                        FeatureCache.CacheStats cleared = FeatureCache.clear(true);
-                        long local = cleared.localEntries();
-                        Long distributed = cleared.quantifiedEntries();
-                        ChatMessenger.success(context.getSource(), distributed != null
-                            ? Component.translatable("lc2h.dev.cache.cleared_disk_with_distributed", local, distributed)
-                            : Component.translatable("lc2h.dev.cache.cleared_disk", local));
-                        return 1;
-                })))
-            .then(Commands.literal("cleanup")
-                .requires(source -> source.hasPermission(2))
-                .executes(context -> {
-                    FeatureCache.triggerMemoryPressureCleanup();
-                    ChatMessenger.success(context.getSource(), Component.translatable("lc2h.dev.cache.cleanup_triggered"));
-                    return 1;
-                }))
-            .then(Commands.literal("diagnostics")
+        root.then(Commands.literal("diagnostics")
                 .requires(source -> source.hasPermission(2))
                 .executes(context -> {
                     emitDiagnosticLine(context.getSource(), "DAG: " + LostCityDagScheduler.diagnostics());
                     emitDiagnosticLine(context.getSource(), "DistantHorizons: " + org.admany.lc2h.compat.DHCompat.diagnostics());
                     emitDiagnosticLine(context.getSource(), "MultiChunk: " + AsyncMultiChunkPlanner.telemetrySummary());
                     emitDiagnosticLine(context.getSource(), "FastMultiChunkPlanner: " + FastMultiChunkPlanner.diagnostics());
-                    emitDiagnosticLine(context.getSource(), "ExactCityCenterGPU: " + org.admany.lc2h.worldgen.gpu.CityCenterGpuCache.diagnostics());
-                    emitDiagnosticLine(context.getSource(), "TerrainCorrectionGPU: " + org.admany.lc2h.worldgen.gpu.TerrainCorrectionGpuPipeline.diagnostics());
                     emitDiagnosticLine(context.getSource(), "TerrainOwner: Minecraft NoiseChunk native-density coordinate transform (single shaper)");
                     emitDiagnosticLine(context.getSource(), "MountainCityBlend: " + org.admany.lc2h.worldgen.terrain.MountainCityBlendDiagnostics.diagnostics());
                     emitDiagnosticLine(context.getSource(), "CityShiftField: " + org.admany.lc2h.worldgen.terrain.CityShiftField.diagnostics());
@@ -184,7 +116,7 @@ public class DebugCommands {
                     }
                     emitDiagnosticLine(context.getSource(), "Trees: " + DeferredTreeEventHandler.capturedTreeDiagnostics());
                     emitDiagnosticLine(context.getSource(), "TreePolicy: " + org.admany.lc2h.worldgen.lostcities.TreeCapturePolicy.diagnostics());
-                    emitDiagnosticLine(context.getSource(), "VineCleaner: " + org.admany.lc2h.world.cleanup.VineClusterCleaner.diagnostics());
+                    emitDiagnosticLine(context.getSource(), "VineCleaner: " + org.admany.lc2h.worldgen.cleanup.VineClusterCleaner.diagnostics());
                     emitDiagnosticLine(context.getSource(), "TerrainClearance: " + org.admany.lc2h.worldgen.lostcities.CityTerrainClearance.diagnostics());
                     for (String line : TreeCompatTracker.summaryLines()) {
                         emitDiagnosticLine(context.getSource(), line);
@@ -233,32 +165,6 @@ public class DebugCommands {
                     .executes(ctx -> blendSlope(ctx, 8))
                     .then(Commands.argument("radiusChunks", IntegerArgumentType.integer(1, 32))
                         .executes(ctx -> blendSlope(ctx, IntegerArgumentType.getInteger(ctx, "radiusChunks")))))
-                .then(Commands.literal("slopes")
-                    .then(Commands.argument("flat", DoubleArgumentType.doubleArg(0.10D, 1.0D))
-                        .then(Commands.argument("steep", DoubleArgumentType.doubleArg(0.15D, 2.0D))
-                            .executes(ctx -> applyBlendSettings(ctx,
-                                org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings.withSlopes(
-                                    DoubleArgumentType.getDouble(ctx, "flat"),
-                                    DoubleArgumentType.getDouble(ctx, "steep")))))))
-                .then(Commands.literal("relief")
-                    .then(Commands.argument("strength", DoubleArgumentType.doubleArg(0.0D, 1.0D))
-                        .executes(ctx -> applyBlendSettings(ctx,
-                            org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings.withReliefStrength(
-                                DoubleArgumentType.getDouble(ctx, "strength"))))))
-                .then(Commands.literal("maxshift")
-                    .then(Commands.argument("blocks", IntegerArgumentType.integer(16, 256))
-                        .executes(ctx -> applyBlendSettings(ctx,
-                            org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings.withMaxShift(
-                                IntegerArgumentType.getInteger(ctx, "blocks"))))))
-                .then(Commands.literal("on")
-                    .executes(ctx -> applyBlendSettings(ctx,
-                        org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings.withEnabled(true))))
-                .then(Commands.literal("off")
-                    .executes(ctx -> applyBlendSettings(ctx,
-                        org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings.withEnabled(false))))
-                .then(Commands.literal("reset")
-                    .executes(ctx -> applyBlendSettings(ctx,
-                        org.admany.lc2h.worldgen.terrain.CityShiftField.ShiftSettings.reset())))
                 .then(Commands.literal("clear")
                     .executes(context -> {
                         org.admany.lc2h.worldgen.terrain.CityShiftField.clear();
@@ -267,49 +173,6 @@ public class DebugCommands {
                             "Cleared shift field and natural height caches. Newly generated chunks will rebuild them.");
                         return 1;
                     })))
-            .then(Commands.literal("lifecycle")
-                .requires(source -> source.hasPermission(2))
-                .executes(context -> {
-                    for (String line : LifecycleTortureTracker.summaryLines()) {
-                        emitDiagnosticLine(context.getSource(), line);
-                    }
-                    for (String line : LifecycleTortureTracker.detailLines()) {
-                        emitDiagnosticLine(context.getSource(), line);
-                    }
-                    return 1;
-                })
-                .then(Commands.literal("snapshot")
-                    .executes(context -> snapshotLifecycle(context, "manual"))
-                    .then(Commands.argument("label", StringArgumentType.greedyString())
-                        .executes(context -> snapshotLifecycle(context, StringArgumentType.getString(context, "label")))))
-                .then(Commands.literal("reset")
-                    .executes(context -> {
-                        LifecycleTortureTracker.reset("manual-command");
-                        ChatMessenger.success(context.getSource(), "Reset LC2H lifecycle torture tracker.");
-                        return 1;
-                    })))
-            .then(Commands.literal("hooks")
-                .requires(source -> source.hasPermission(2))
-                .executes(context -> {
-                    emitDiagnosticLine(context.getSource(), "CriticalHooks note: blocked is the strongest signal during V4 migration because an upstream Lost Cities path already ran without this hook.");
-                    for (String line : CriticalMixinHookValidator.summaryLines()) {
-                        emitDiagnosticLine(context.getSource(), line);
-                    }
-                    return 1;
-                }))
-            .then(Commands.literal("shadowtest")
-                .requires(source -> source.hasPermission(2))
-                .then(Commands.argument("scenario", StringArgumentType.word())
-                    .suggests((context, builder) -> SharedSuggestionProvider.suggest(List.of("all", "gravity", "vines", "fluids", "treeplacer", "midgard"), builder))
-                    .then(Commands.argument("x", IntegerArgumentType.integer())
-                        .then(Commands.argument("y", IntegerArgumentType.integer())
-                            .then(Commands.argument("z", IntegerArgumentType.integer())
-                                .executes(context -> runShadowScenario(
-                                    context,
-                                    StringArgumentType.getString(context, "scenario"),
-                                    IntegerArgumentType.getInteger(context, "x"),
-                                    IntegerArgumentType.getInteger(context, "y"),
-                                    IntegerArgumentType.getInteger(context, "z"))))))))
             .then(Commands.literal("profile")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.argument("profile", StringArgumentType.word())
@@ -319,27 +182,7 @@ public class DebugCommands {
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.argument("profile", StringArgumentType.word())
                     .suggests(PROFILE_SUGGESTIONS)
-                    .executes(DebugCommands::setOutsideProfileOverride)))
-            .then(Commands.literal("multichunkparity")
-                .requires(source -> source.hasPermission(2))
-                .executes(context -> runMultiChunkParity(context, 2, 64))
-                .then(Commands.argument("radius", IntegerArgumentType.integer(0, 8))
-                    .executes(context -> runMultiChunkParity(context, IntegerArgumentType.getInteger(context, "radius"), 64))
-                    .then(Commands.argument("samples", IntegerArgumentType.integer(1, 512))
-                        .executes(context -> runMultiChunkParity(
-                            context,
-                            IntegerArgumentType.getInteger(context, "radius"),
-                            IntegerArgumentType.getInteger(context, "samples"))))))
-            .then(Commands.literal("kernelbench")
-                .requires(source -> source.hasPermission(2))
-                .executes(context -> runKernelBenchmark(context, 2, 16))
-                .then(Commands.argument("radius", IntegerArgumentType.integer(0, 8))
-                    .executes(context -> runKernelBenchmark(context, IntegerArgumentType.getInteger(context, "radius"), 16))
-                    .then(Commands.argument("iterations", IntegerArgumentType.integer(1, 256))
-                        .executes(context -> runKernelBenchmark(
-                            context,
-                            IntegerArgumentType.getInteger(context, "radius"),
-                            IntegerArgumentType.getInteger(context, "iterations"))))));
+                    .executes(DebugCommands::setOutsideProfileOverride)));
     }
 
     private static List<String> topTimingLines(int limit) {
@@ -363,100 +206,6 @@ public class DebugCommands {
     private static void emitDiagnosticLine(CommandSourceStack source, String line) {
         ChatMessenger.info(source, line);
         LC2H.LOGGER.info("[LC2H] {}", line);
-    }
-
-    private static int runKernelBenchmark(CommandContext<CommandSourceStack> context, int radius, int iterations) {
-        CommandSourceStack source = context.getSource();
-        IDimensionInfo dimInfo;
-        try {
-            dimInfo = Registration.LOSTCITY_FEATURE.get().getDimensionInfo(source.getLevel());
-        } catch (Throwable t) {
-            ChatMessenger.error(source, "Unable to resolve Lost Cities dimension info: " + t.getMessage());
-            return 0;
-        }
-        if (dimInfo == null) {
-            ChatMessenger.error(source, "Lost Cities dimension info is unavailable for this level.");
-            return 0;
-        }
-        int chunkX = Math.floorDiv((int) Math.floor(source.getPosition().x), 16);
-        int chunkZ = Math.floorDiv((int) Math.floor(source.getPosition().z), 16);
-        ChunkCoord center = new ChunkCoord(source.getLevel().dimension(), chunkX, chunkZ);
-        ChatMessenger.info(source, "Started LC kernel head-to-head benchmark: radius=" + radius + ", iterations=" + iterations);
-
-        AsyncManager.submitSupplierFallback("kernel-benchmark", () -> LostCityKernelBenchmark.run(dimInfo, center, radius, iterations))
-            .whenComplete((result, throwable) -> AsyncManager.syncToMain(() -> {
-                if (throwable != null) {
-                    ChatMessenger.error(source, "LC kernel benchmark failed: " + throwable.getMessage());
-                } else {
-                    ChatMessenger.success(source, "LC kernel benchmark: " + result.summary());
-                }
-            }));
-        return 1;
-    }
-
-    private static int runMultiChunkParity(CommandContext<CommandSourceStack> context, int radius, int samples) {
-        CommandSourceStack source = context.getSource();
-        IDimensionInfo dimInfo;
-        try {
-            dimInfo = Registration.LOSTCITY_FEATURE.get().getDimensionInfo(source.getLevel());
-        } catch (Throwable t) {
-            ChatMessenger.error(source, "Unable to resolve Lost Cities dimension info: " + t.getMessage());
-            return 0;
-        }
-        if (dimInfo == null) {
-            ChatMessenger.error(source, "Lost Cities dimension info is unavailable for this level.");
-            return 0;
-        }
-        int areaSize;
-        try {
-            areaSize = dimInfo.getWorldStyle().getMultiSettings().areasize();
-        } catch (Throwable t) {
-            ChatMessenger.error(source, "Unable to resolve Lost Cities multichunk area size: " + t.getMessage());
-            return 0;
-        }
-        int chunkX = Math.floorDiv((int) Math.floor(source.getPosition().x), 16);
-        int chunkZ = Math.floorDiv((int) Math.floor(source.getPosition().z), 16);
-        ChunkCoord centerMulti = new ChunkCoord(
-            source.getLevel().dimension(),
-            Math.floorDiv(chunkX, areaSize),
-            Math.floorDiv(chunkZ, areaSize));
-        ChatMessenger.info(source, "Started LC multichunk parity: radius=" + radius + ", samples=" + samples);
-
-        AsyncManager.submitSupplierFallback("multichunk-parity", () -> MultiChunkParityHarness.run(dimInfo, centerMulti, areaSize, radius, samples))
-            .whenComplete((result, throwable) -> AsyncManager.syncToMain(() -> {
-                if (throwable != null) {
-                    ChatMessenger.error(source, "LC multichunk parity failed: " + throwable.getMessage());
-                } else if (result.mismatches() > 0) {
-                    ChatMessenger.error(source, "LC multichunk parity mismatch: " + result.summary());
-                } else {
-                    ChatMessenger.success(source, "LC multichunk parity: " + result.summary());
-                }
-            }));
-        return 1;
-    }
-
-    private static int runShadowScenario(CommandContext<CommandSourceStack> context,
-                                         String scenario,
-                                         int x,
-                                         int y,
-                                         int z) {
-        CommandSourceStack source = context.getSource();
-        net.minecraft.server.level.ServerLevel level = source.getLevel();
-        if (level == null) {
-            ChatMessenger.error(source, "Shadow runtime validation requires a server level.");
-            return 0;
-        }
-        var results = ShadowMutationRuntimeHarness.run(level, new net.minecraft.core.BlockPos(x, y, z), scenario);
-        boolean success = true;
-        for (ShadowMutationRuntimeHarness.ScenarioResult result : results) {
-            emitDiagnosticLine(source, "ShadowTest " + result.summary());
-            success &= result.success();
-        }
-        emitDiagnosticLine(source, "ShadowApply: " + ShadowBlockMutationApplier.diagnostics());
-        for (String line : TreeCompatTracker.summaryLines()) {
-            emitDiagnosticLine(source, line);
-        }
-        return success ? 1 : 0;
     }
 
     private static int setProfileOverride(CommandContext<CommandSourceStack> context) {
@@ -565,9 +314,4 @@ public class DebugCommands {
         }
     }
 
-    private static int snapshotLifecycle(CommandContext<CommandSourceStack> context, String label) {
-        var snapshot = LifecycleTortureTracker.snapshot(context.getSource().getServer(), label == null || label.isBlank() ? "manual" : label.trim());
-        emitDiagnosticLine(context.getSource(), snapshot.describe());
-        return 1;
-    }
 }

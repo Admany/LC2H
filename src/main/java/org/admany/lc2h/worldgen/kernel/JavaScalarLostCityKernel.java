@@ -16,7 +16,6 @@ import org.admany.lc2h.worldgen.noise.CheapChunkNoiseField;
 import java.util.EnumSet;
 
 public final class JavaScalarLostCityKernel implements LostCityCpuKernel {
-
     public static final JavaScalarLostCityKernel INSTANCE = new JavaScalarLostCityKernel();
 
     private static final KernelCapabilities CAPABILITIES = new KernelCapabilities(

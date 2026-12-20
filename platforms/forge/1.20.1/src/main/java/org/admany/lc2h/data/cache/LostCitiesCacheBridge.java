@@ -19,7 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class LostCitiesCacheBridge {
-
     private static final String MODID = "lostcities";
     private static final String DISK_CACHE_PREFIX = "lostcities_v" + WorldGenScope.CACHE_SCHEMA_VERSION + "_";
     private static final java.util.concurrent.atomic.AtomicReference<Duration> DISK_TTL =
@@ -126,10 +125,6 @@ public final class LostCitiesCacheBridge {
     }
 
     private static boolean shouldUseDiskCache() {
-        /* The QAPI cache lookup is synchronous. Cold misses were costing more
-         * than recomputing these tiny LC facts and could park worldgen for
-         * seconds. Keep it opt in until the lookup can be prefetched without
-         * making a chunk worker wait :L */
         if (!DISK_CACHE_ENABLED) {
             return false;
         }
@@ -144,11 +139,6 @@ public final class LostCitiesCacheBridge {
     }
 
     private static boolean isWorldgenHotPath() {
-        /* This check runs on every Lost Cities cache access. Do not update a
-         * shared AtomicLong here: a normal 31 by 31 generation burst can hit
-         * this branch more than a million times, and the diagnostic counter
-         * itself becomes cache line contention. Scope entry is the useful
-         * diagnostic; the bypass must stay a pair of thread local reads. */
         return LostCityGenerationHotPath.isActive() || PlannerHotPath.isActive();
     }
 

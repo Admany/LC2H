@@ -5,7 +5,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
 public record RegionCoord(int regionX, int regionZ, ResourceKey<Level> dimension) {
-
     public static RegionCoord fromChunk(ChunkCoord chunk) {
         return new RegionCoord(
             chunk.chunkX() >> 4,

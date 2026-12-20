@@ -33,7 +33,6 @@ import java.util.Comparator;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public class AsyncManager {
-
     private static final Queue<MainThreadTask> mainThreadQueue = new ConcurrentLinkedQueue<>();
     private static final AtomicInteger mainThreadQueueSize = new AtomicInteger(0);
     private static final AtomicLong mainThreadQueueOldestMs = new AtomicLong(0L);
@@ -41,17 +40,11 @@ public class AsyncManager {
     private static boolean initialized = true;
     private static final boolean quantifiedBypass = false;
     private static final boolean quantifiedAvailable;
-    private static final int MAIN_QUEUE_SOFT_LIMIT = Math.max(256, Integer.getInteger("lc2h.mainqueue.soft_limit", 4096));
-    private static final int MAIN_QUEUE_HARD_LIMIT = Math.max(MAIN_QUEUE_SOFT_LIMIT, Integer.getInteger("lc2h.mainqueue.hard_limit", 16384));
-    private static final long MAIN_QUEUE_DROP_AGE_MS = Math.max(1_000L, Long.getLong("lc2h.mainqueue.drop_age_ms", 20_000L));
-    private static final long MAIN_QUEUE_DROP_LOG_INTERVAL_MS = Math.max(1_000L, Long.getLong("lc2h.mainqueue.drop_log_interval_ms", 5_000L));
-    private static final AtomicLong MAIN_QUEUE_DROPPED = new AtomicLong(0L);
-    private static final AtomicLong MAIN_QUEUE_LAST_DROP_LOG_MS = new AtomicLong(0L);
     private static final ConcurrentHashMap<String, AtomicLong> MAIN_QUEUE_PRODUCERS = new ConcurrentHashMap<>();
     private static final AtomicLong TASK_SEQUENCE = new AtomicLong();
 
     private static final ExecutorService FALLBACK_EXECUTOR = Executors.newFixedThreadPool(
-        Math.max(2, Integer.getInteger("lc2h.async.fallbackThreads", Math.max(2, Runtime.getRuntime().availableProcessors() / 2))),
+        Math.max(2, Integer.getInteger("lc2h.async.fallbackThreads", Math.max(2, org.admany.lc2h.concurrency.CpuBudget.WORKERS / 2))),
         newNamedDaemonFactory("LC2H-Async")
     );
 
@@ -69,13 +62,6 @@ public class AsyncManager {
             LC2H.LOGGER.debug("Quantified init error", t);
         }
         quantifiedAvailable = available;
-    }
-
-    public static boolean isInitialized() {
-        return initialized;
-    }
-
-    public static void drainFinalizers() {
     }
 
     public static <T> CompletableFuture<T> submitTask(String taskName, Runnable task, T result, Priority priority) {
@@ -241,23 +227,8 @@ public class AsyncManager {
         };
     }
 
-    public static void processMainThreadQueue() {
-        MainThreadTask task;
-        while ((task = mainThreadQueue.poll()) != null) {
-            mainThreadQueueSize.decrementAndGet();
-            try {
-                task.action.run();
-            } catch (Exception e) {
-                LC2H.LOGGER.error("Error processing main thread queue: {}", e.getMessage());
-                LC2H.LOGGER.debug("Main thread queue error", e);
-            }
-        }
-        updateOldestAfterDrain();
-    }
-
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
-        // Keep the live server reference so queued work can use the main-thread path.
         serverRef = event.getServer();
 
         if (event.phase != TickEvent.Phase.END) {
@@ -304,33 +275,6 @@ public class AsyncManager {
         updateOldestAfterPartialDrain();
     }
 
-    public static void syncToMain(Runnable action) {
-        if (action == null) {
-            return;
-        }
-        recordProducer();
-        MinecraftServer server = serverRef;
-        if (server == null && shouldRunInlineClient()) {
-            action.run();
-            return;
-        }
-        if (server != null && !LC2H.isAsyncReady(server)) {
-            return;
-        }
-        int sizeNow = mainThreadQueueSize.get();
-        if (sizeNow >= MAIN_QUEUE_HARD_LIMIT
-            || (sizeNow >= MAIN_QUEUE_SOFT_LIMIT && shouldDropForBackpressure(server))) {
-            long dropped = MAIN_QUEUE_DROPPED.incrementAndGet();
-            maybeLogDrop(dropped, sizeNow);
-            return;
-        }
-        long nowMs = System.currentTimeMillis();
-        mainThreadQueue.add(new MainThreadTask(action, nowMs));
-        if (mainThreadQueueSize.incrementAndGet() == 1) {
-            mainThreadQueueOldestMs.set(nowMs);
-        }
-    }
-
     public static int getMainThreadQueueSize() {
         return Math.max(0, mainThreadQueueSize.get());
     }
@@ -354,18 +298,8 @@ public class AsyncManager {
         }
     }
 
-    private static void updateOldestAfterDrain() {
-        if (mainThreadQueue.isEmpty()) {
-            mainThreadQueueOldestMs.set(0L);
-        } else {
-            updateOldestAfterPartialDrain();
-        }
-    }
-
     public static void cleanupOldEntries(Object center, int radius) {
     }
-
-    // Intentionally no reflection: Quantified is a hard dependency for LC2H.
 
     private static boolean shouldRunInlineClient() {
         if (FMLEnvironment.dist != Dist.CLIENT) {
@@ -388,57 +322,6 @@ public class AsyncManager {
         }
     }
 
-    private static boolean shouldDropForBackpressure(MinecraftServer server) {
-        long age = getMainThreadQueueOldestAgeMs();
-        if (age < MAIN_QUEUE_DROP_AGE_MS) {
-            return false;
-        }
-        if (server == null) {
-            return true;
-        }
-        return ServerTickLoad.shouldPauseNonCritical(server);
-    }
-
-    private static void maybeLogDrop(long dropped, int sizeNow) {
-        long now = System.currentTimeMillis();
-        long last = MAIN_QUEUE_LAST_DROP_LOG_MS.get();
-        if (now - last < MAIN_QUEUE_DROP_LOG_INTERVAL_MS) {
-            return;
-        }
-        if (MAIN_QUEUE_LAST_DROP_LOG_MS.compareAndSet(last, now)) {
-            LC2H.LOGGER.warn("[LC2H] Main thread queue overloaded (size={}, dropped={}); applying backpressure",
-                sizeNow, dropped);
-        }
-    }
-
-    private static void recordProducer() {
-        String key = "unknown";
-        try {
-            StackTraceElement[] trace = Thread.currentThread().getStackTrace();
-            for (int i = 3; i < Math.min(trace.length, 24); i++) {
-                StackTraceElement el = trace[i];
-                if (el == null) {
-                    continue;
-                }
-                String cls = el.getClassName();
-                if (cls == null) {
-                    continue;
-                }
-                if (cls.startsWith("org.admany.lc2h.concurrency.async.AsyncManager")
-                    || cls.startsWith("java.")
-                    || cls.startsWith("jdk.")
-                    || cls.startsWith("sun.")
-                    || cls.startsWith("org.spongepowered.")) {
-                    continue;
-                }
-                key = cls + "#" + el.getMethodName();
-                break;
-            }
-        } catch (Throwable ignored) {
-        }
-        MAIN_QUEUE_PRODUCERS.computeIfAbsent(key, k -> new AtomicLong()).incrementAndGet();
-    }
-
     public static List<String> getMainQueueTopProducers(int limit) {
         if (limit <= 0) {
             return List.of();
@@ -451,11 +334,6 @@ public class AsyncManager {
             top.add(entry.getKey() + "=" + entry.getValue().get());
         }
         return top;
-    }
-
-    public static String quantifiedBatchKey(String taskName, Priority priority) {
-        String lane = priority == Priority.HIGH ? "fg" : "bg";
-        return "lc2h:" + lane + ":" + normalizeTaskFamily(taskName);
     }
 
     private static String quantifiedTaskName(String taskName) {

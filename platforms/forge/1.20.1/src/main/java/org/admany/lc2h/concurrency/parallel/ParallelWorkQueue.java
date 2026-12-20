@@ -2,7 +2,6 @@ package org.admany.lc2h.concurrency.parallel;
 
 import org.admany.lc2h.LC2H;
 import org.admany.lc2h.concurrency.async.AsyncManager;
-import org.admany.lc2h.concurrency.async.Priority;
 import org.admany.quantified.api.CacheRequest;
 import org.admany.quantified.api.ParallelRequest;
 import org.admany.quantified.api.QuantifiedAPI;
@@ -79,7 +78,7 @@ public final class ParallelWorkQueue {
         final int sliceCount = suppliers.size();
 
         long estimatedSequentialMs = estimateSequentialMs(name, sliceCount);
-        int maxParallelism = Math.max(1, Runtime.getRuntime().availableProcessors());
+        int maxParallelism = Math.max(1, org.admany.lc2h.concurrency.CpuBudget.WORKERS);
         if (estimatedSequentialMs > 0 && estimatedSequentialMs <= SMALL_BATCH_THRESHOLD_MS) {
             maxParallelism = Math.max(1, SMALL_BATCH_MAX_PARALLELISM);
         } else if (estimatedSequentialMs == 0 && sliceCount <= 8) {
@@ -209,8 +208,6 @@ public final class ParallelWorkQueue {
             return retryFuture;
         }
 
-        // Ultimate fallback: run the batch on the normal LC2H async scheduler.
-        // This keeps progress even under Quantified parallel queue saturation.
         return AsyncManager.submitSupplierFallback("queuefull-fallback-" + (name == null ? "work" : name), () -> {
             List<T> out = new ArrayList<>(suppliers.size());
             for (int i = 0; i < suppliers.size(); i++) {
@@ -293,10 +290,6 @@ public final class ParallelWorkQueue {
                 return;
             }
         }
-    }
-
-    public static CompletableFuture<List<mcjty.lostcities.worldgen.lost.MultiChunk>> dispatchMultiChunkBatch(List<Supplier<mcjty.lostcities.worldgen.lost.MultiChunk>> suppliers) {
-        return dispatch("multi-chunk-batch", suppliers, null);
     }
 
     private static boolean shouldRunInline() {

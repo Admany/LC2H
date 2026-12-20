@@ -16,7 +16,6 @@ import java.util.function.Predicate;
 
 @Mixin(value = Building.class, remap = false)
 public class MixinBuildingRandomPartFallback {
-
     @Shadow
     @Final
     private List<Pair<Predicate<ConditionContext>, String>> parts;

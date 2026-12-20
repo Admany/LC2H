@@ -3,19 +3,13 @@ package org.admany.lc2h.worldgen.apply;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.flag.FeatureFlagSet;
-import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ColorResolver;
-import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.LevelReader;
-import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.SignalGetter;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
@@ -41,7 +35,6 @@ import java.util.Map;
 import java.util.Set;
 
 public final class ShadowMutationTransactionView {
-
     private final ServerLevel level;
     private final Map<Long, BlockState> visibleStates;
     private final Set<Long> plannedPositions;

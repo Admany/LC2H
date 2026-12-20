@@ -19,7 +19,7 @@ import java.util.Set;
 
 public final class MultiChunkParityHarness {
     private static final String MATRIX_ID = "deterministic_v1";
-    private static final long CELL_FIELDS_COMPARED = 4L; // occupied, name, offsetX, offsetZ
+    private static final long CELL_FIELDS_COMPARED = 4L;
     private static volatile ParityReport LAST_REPORT = ParityReport.notRun();
 
     private MultiChunkParityHarness() {

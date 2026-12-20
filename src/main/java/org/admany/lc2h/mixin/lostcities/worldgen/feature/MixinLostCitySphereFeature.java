@@ -49,7 +49,7 @@ public class MixinLostCitySphereFeature {
             context.origin().getZ() >> 4
         );
         WorldParityObservedChunkTracker.record(coord);
-        if (AsyncChunkWarmup.shouldWarmupFromCurrentThread()
+        if (AsyncChunkWarmup.shouldWarmupFromCurrentThread(level)
             && AsyncChunkWarmup.shouldAcceptPreschedule()
             && !AsyncChunkWarmup.isPreScheduled(coord)) {
             AsyncChunkWarmup.preSchedule(provider, coord);

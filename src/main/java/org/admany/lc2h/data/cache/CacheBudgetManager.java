@@ -10,9 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class CacheBudgetManager {
-
     public interface Evictor {
-
         boolean evict(Object key);
     }
 

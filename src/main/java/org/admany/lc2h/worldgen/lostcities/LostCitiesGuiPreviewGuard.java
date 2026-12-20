@@ -8,7 +8,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Bound uncached railway and highway work in the Lost Cities preview. */
 public final class LostCitiesGuiPreviewGuard {
     private static final int MAX_NEW_COMPUTATIONS_PER_FRAME = Math.max(8,
         Integer.getInteger("lc2h.guiPreview.maxNewComputationsPerFrame", 64));
@@ -55,9 +54,6 @@ public final class LostCitiesGuiPreviewGuard {
         return scope instanceof PreviewScope;
     }
 
-    /**
-     * @return true when the caller should return its cheap no-result value.
-     */
     public static boolean shouldDefer(IDimensionInfo provider,
                                       LostCityProfile profile,
                                       ChunkCoord coord,
@@ -75,7 +71,6 @@ public final class LostCitiesGuiPreviewGuard {
             profile.getName(),
             System.identityHashCode(profile));
         if (state.attempted.contains(key)) {
-            // A later frame can use the normal cache-hit path.
             return false;
         }
         if (state.newComputations >= MAX_NEW_COMPUTATIONS_PER_FRAME) {

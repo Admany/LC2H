@@ -1,8 +1,6 @@
 package org.admany.lc2h.util;
 
-/** Hash-safe key for two exact signed coordinates. */
 public final class PackedCoordinateKey {
-
     private PackedCoordinateKey() {
     }
 

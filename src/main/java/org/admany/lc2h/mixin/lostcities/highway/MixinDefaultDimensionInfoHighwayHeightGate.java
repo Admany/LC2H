@@ -10,7 +10,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(value = DefaultDimensionInfo.class, remap = false)
 public abstract class MixinDefaultDimensionInfoHighwayHeightGate {
-
     @Redirect(
         method = "applyHighwayCityConstraints",
         at = @At(

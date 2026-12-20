@@ -33,7 +33,6 @@ public final class ServerRescheduler {
         return server != null;
     }
 
-
     private static void drainPending() {
         if (server == null) return;
         Runnable r;
@@ -41,11 +40,9 @@ public final class ServerRescheduler {
             try {
                 server.execute(r);
             } catch (Throwable t) {
-                
             }
         }
     }
-
 
     public static void runOnServer(Runnable task) {
         if (server != null) {

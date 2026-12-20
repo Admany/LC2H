@@ -14,7 +14,6 @@ import org.admany.lc2h.concurrency.async.Priority;
 @OnlyIn(Dist.CLIENT)
 @Mod.EventBusSubscriber(modid = LC2H.MODID, value = Dist.CLIENT)
 public final class ClientChunkPriorityManager {
-
     private record ViewSample(
         ResourceLocation dimension,
         double x,

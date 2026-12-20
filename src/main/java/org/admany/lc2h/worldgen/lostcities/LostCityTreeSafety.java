@@ -7,16 +7,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 
-/**
- * Shared tree-safety checks for Lost Cities worldgen.
- *
- * We consider city, highway, and surface-rail/station chunks as unsafe for
- * cross-chunk tree growth. Underground rail tunnels do not own the surface,
- * so trees above them remain eligible. Trees near chunk edges that would cross
- * into an unsafe neighbor are vetoed up front.
- */
 public final class LostCityTreeSafety {
-
     private LostCityTreeSafety() {
     }
 
@@ -87,24 +78,6 @@ public final class LostCityTreeSafety {
             return true;
         }
 
-        return false;
-    }
-
-    public static boolean hasUnsafeNeighborChunk(IDimensionInfo dimInfo, ResourceKey<Level> dim, int chunkX, int chunkZ) {
-        if (dimInfo == null || dim == null) {
-            return false;
-        }
-        ChunkUnsafeLookup unsafeLookup = new ChunkUnsafeLookup(dimInfo, dim);
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                if (dx == 0 && dz == 0) {
-                    continue;
-                }
-                if (unsafeLookup.isUnsafe(chunkX + dx, chunkZ + dz)) {
-                    return true;
-                }
-            }
-        }
         return false;
     }
 

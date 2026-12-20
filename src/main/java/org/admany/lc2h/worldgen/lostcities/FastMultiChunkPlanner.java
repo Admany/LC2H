@@ -20,10 +20,7 @@ import mcjty.lostcities.worldgen.lost.cityassets.CityStyle;
 import mcjty.lostcities.worldgen.lost.cityassets.MultiBuilding;
 import mcjty.lostcities.worldgen.lost.cityassets.PredefinedCity;
 import mcjty.lostcities.worldgen.lost.cityassets.WorldStyle;
-import mcjty.lostcities.worldgen.lost.regassets.data.PredefinedBuilding;
-import mcjty.lostcities.worldgen.lost.regassets.data.PredefinedStreet;
 import mcjty.lostcities.worldgen.lost.regassets.data.MultiSettings;
-import mcjty.lostcities.worldgen.ChunkHeightmap;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.CommonLevelAccessor;
@@ -37,7 +34,6 @@ import org.admany.lc2h.mixin.accessor.lostcities.MultiChunkInvoker;
 import org.admany.lc2h.mixin.accessor.lostcities.WorldStyleAccessor;
 import org.admany.lc2h.worldgen.terrain.MountainCityReservationPlanner;
 import org.admany.lc2h.worldgen.terrain.IntercityHighwayIndex;
-import org.admany.lc2h.worldgen.gpu.CityCenterGpuCache;
 import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.ArrayList;
@@ -57,13 +53,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public final class FastMultiChunkPlanner {
-    /*
-     * This replaces Lost Cities' placement algorithm. It is useful for
-     * profiling, but it is not the authoritative path until every material
-     * and multi building decision is parity proven. Keeping it opt in means a
-     * normal LC2H install keeps the exact Lost Cities city layout instead of
-     * trading structures for a faster approximation.
-     */
     private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("lc2h.fast_multichunk.enabled", "false"));
     private static final ThreadLocal<Integer> BYPASS_DEPTH = ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<FastCityFacts> ACTIVE_RAIL_CITY_FACTS = new ThreadLocal<>();
@@ -136,11 +125,6 @@ public final class FastMultiChunkPlanner {
         }
     }
 
-    /**
-     * Supplies Railway's internal city tests from the exact facts already owned
-     * by the active fast multichunk plan. Outside that narrow scope the normal
-     * Lost Cities compatible cache remains authoritative.
-     */
     public static boolean resolveRailCityRaw(ChunkCoord coord, IDimensionInfo provider, LostCityProfile profile) {
         FastCityFacts facts = ACTIVE_RAIL_CITY_FACTS.get();
         if (facts != null && facts.supports(provider, profile) && coord != null) {
@@ -227,22 +211,12 @@ public final class FastMultiChunkPlanner {
         });
     }
 
-    public static void disableForAuditMismatch(ChunkCoord multiCoord) {
-        if (multiCoord != null) {
-            AUDIT_DISABLED.add(multiCoord);
-        }
-    }
-
     public static void resetAuditDisabled() {
         AUDIT_DISABLED.clear();
     }
 
     public static Set<ChunkCoord> auditDisabledCoords() {
         return Set.copyOf(AUDIT_DISABLED);
-    }
-
-    public static int auditDisabledCount() {
-        return AUDIT_DISABLED.size();
     }
 
     public static String auditStyleGridMismatch(IDimensionInfo provider, ChunkCoord multiCoord, int areaSize) {
@@ -394,7 +368,6 @@ public final class FastMultiChunkPlanner {
 
         LostCityProfile profile = provider.getProfile();
         ChunkCoord topLeft = new ChunkCoord(multiCoord.dimension(), multiCoord.chunkX() * areaSize, multiCoord.chunkZ() * areaSize);
-        CityCenterGpuCache.prepareDirectNeighborhood(provider, multiCoord, areaSize);
 
         long cityLevelStart = System.nanoTime();
         int cityLevel;
@@ -650,13 +623,7 @@ public final class FastMultiChunkPlanner {
                     }
                     return PlacementDecision.reject("occupied", lx, lz, includeDetails ? plan.factCompareSummary(index) : "");
                 }
-                // A non-city cell can never accept a multi-building.  Lost Cities
-                // checks rail first, but these queries are pure and its rail route
-                // resolver is by far the most expensive fact on a cold planning
-                // window.  Rejecting the decisive city fact first preserves the
-                // accept/reject result and random stream while avoiding an
-                // unnecessary rail traversal for the overwhelming majority of
-                // failed candidates.
+
                 if (!plan.cityRaw(index)) {
                     if (countRejects) {
                         REJECT_HIGHWAY.increment();
@@ -1212,13 +1179,7 @@ public final class FastMultiChunkPlanner {
         private final CityRarityMap styleRarityMap;
         private final CityRarityMap cityRarityMap;
         private final CenterInfo[] centers;
-        /**
-         * Exact, plan-local spatial index for the style grid.  The legacy
-         * resolver tested every discovered centre against every cell.  Centres
-         * are appended in the original scan order and each bucket uses a
-         * conservative block-space envelope, so this only removes impossible
-         * distance checks and cannot change weighted selection order.
-         */
+
         private final CenterInfo[][] styleCentersByCell;
         private final Map<Long, ChunkCoord> coords = new HashMap<>();
         private final Map<Long, String> cityStyleNames = new HashMap<>();
@@ -1270,9 +1231,6 @@ public final class FastMultiChunkPlanner {
             int maxChunkX = minChunkX + areaSize - 1;
             int maxChunkZ = minChunkZ + areaSize - 1;
             for (CenterInfo center : centers) {
-                // The later squared-distance test remains authoritative.  This
-                // envelope is deliberately inclusive at both ends so floating
-                // point rounding cannot exclude a valid legacy candidate.
                 int fromX = Math.max(minChunkX, Math.floorDiv((int) Math.floor(center.blockX - center.radius), 16));
                 int toX = Math.min(maxChunkX, Math.floorDiv((int) Math.ceil(center.blockX + center.radius), 16));
                 int fromZ = Math.max(minChunkZ, Math.floorDiv((int) Math.floor(center.blockZ - center.radius), 16));
@@ -1310,9 +1268,9 @@ public final class FastMultiChunkPlanner {
             int maxZ = topLeft.chunkZ() + areaSize - 1 + radiusChunks;
             ArrayList<CenterInfo> result = new ArrayList<>();
             STYLE_CENTER_CANDIDATES.add((long) (maxX - minX + 1) * (maxZ - minZ + 1));
-            CityCenterGpuCache.PreparedCenters prepared = hasPredefinedCities
+            CityCenterCache.PreparedCenters prepared = hasPredefinedCities
                 ? null
-                : CityCenterGpuCache.get(provider, profile, topLeft, areaSize);
+                : CityCenterCache.get(provider, profile, topLeft, areaSize);
             for (int x = minX; x <= maxX; x++) {
                 int blockX = x << 4;
                 for (int z = minZ; z <= maxZ; z++) {
@@ -1475,7 +1433,7 @@ public final class FastMultiChunkPlanner {
                         return choices.names[i];
                     }
                 }
-                // Matches Tools.getRandomFromList(Random, ...) exactly.
+
                 return null;
             } finally {
                 STYLE_SELECTOR_RESOLVE_NS.add(System.nanoTime() - selectorStart);
@@ -1510,39 +1468,18 @@ public final class FastMultiChunkPlanner {
         }
 
         private boolean isCityRaw(int chunkX, int chunkZ) {
-            // Do not route the planner's per-cell rejection test through
-            // BuildingInfo.isCityRaw.  That method is exact, but it rebuilds
-            // Lost Cities' full City.getCityFactor path on each cold fact and
-            // turns a 16x16 placement window into thousands of expensive
-            // worldgen lookups.  The planner already owns the same immutable
-            // factor inputs and caches them by coordinate.
-            //
-            // Spheres/space have extra CitySphere guards which are intentionally
-            // delegated to Lost Cities. They are uncommon and correctness wins
-            // over the normal-world fast path there.
             if (profile.isSpace() || profile.isSpheres()) {
                 return BuildingInfo.isCityRaw(coord(chunkX, chunkZ), provider, profile);
             }
             if (cityFactor(chunkX, chunkZ) <= profile.CITY_THRESHOLD) {
                 return false;
             }
-            // This predicate runs while Lost Cities walks a multichunk.  Do
-            // not synchronously build a cold reservation region here: the
-            // reservation planner samples vanilla density and joining that
-            // flight can stall every parallel worldgen worker.  A published
-            // reservation still applies the exact rejection; before it is
-            // published, keep Lost Cities' city-factor result.
+
             return !MountainCityReservationPlanner.peekRemovesBuildingCell(
                 provider, coord(chunkX, chunkZ), profile);
         }
 
         private boolean isRailCityRaw(int chunkX, int chunkZ) {
-            // Railway topology is derived from Lost Cities' base city field.
-            // MountainCityReservationPlanner only reserves building cells. It
-            // must not recursively expand terrain-component plans while the
-            // railway graph walks far outside this multichunk window. Apart
-            // from being extremely expensive, applying that building-only
-            // reservation here can sever otherwise valid rail routes.
             long key = packedChunk(chunkX, chunkZ);
             Boolean cached = railCityRaw.get(key);
             if (cached != null) {
@@ -1571,35 +1508,7 @@ public final class FastMultiChunkPlanner {
         }
 
         private float cityFactorUncached(ChunkCoord coord, int chunkX, int chunkZ) {
-            /*
-             * City.getCityFactor is the single authoritative normal-profile
-             * resolver.  LC2H's City mixin gives it a provider/profile scoped
-             * cache and a predefined-city index, while this planner used to
-             * rebuild the centre walk for every new multichunk plan.  Calling
-             * the authority here keeps the exact Lost Cities decision and
-             * lets adjacent plans reuse the immutable factor instead of
-             * paying the radius scan again.
-             *
-             * Space and sphere profiles never reach this method from the
-             * normal fast path.  Their extra profile-per-coordinate rules
-             * remain delegated through isCityRaw above.
-             */
             return City.getCityFactor(coord, provider, profile);
-        }
-
-        private boolean isWestMultiBuilding(int chunkX, int chunkZ) {
-            PredefinedBuilding building = City.getPredefinedBuildingAtTopLeft(world, coord(chunkX - 1, chunkZ));
-            return building != null && building.multi();
-        }
-
-        private boolean isNorthWestMultiBuilding(int chunkX, int chunkZ) {
-            PredefinedBuilding building = City.getPredefinedBuildingAtTopLeft(world, coord(chunkX - 1, chunkZ - 1));
-            return building != null && building.multi();
-        }
-
-        private boolean isNorthMultiBuilding(int chunkX, int chunkZ) {
-            PredefinedBuilding building = City.getPredefinedBuildingAtTopLeft(world, coord(chunkX, chunkZ - 1));
-            return building != null && building.multi();
         }
 
         private boolean isCityCenterFast(int chunkX, int chunkZ) {
@@ -1939,10 +1848,6 @@ public final class FastMultiChunkPlanner {
                 ChunkCoord coord = coord(index);
                 boolean value;
                 if (provider.getHighwayGenerationMode() == HighwayGenerationMode.INTERCITY_NETWORK_V1) {
-                    // A cold route window is warmed off-thread. Treat it as
-                    // highway until the immutable snapshot is published so a
-                    // multi-building can never consume a route while the
-                    // planner is still learning that window.
                     if (!IntercityHighwayIndex.isWarm(provider, profile, coord)) {
                         IntercityHighwayIndex.level(provider, profile, coord);
                         value = true;
@@ -1961,5 +1866,4 @@ public final class FastMultiChunkPlanner {
             }
         }
     }
-
 }

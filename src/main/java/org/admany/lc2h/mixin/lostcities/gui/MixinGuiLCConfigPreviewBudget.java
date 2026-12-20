@@ -10,12 +10,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Bounds the uncached railway/highway work performed by the upstream profile preview. */
 @Mixin(value = GuiLCConfig.class, remap = false)
 public abstract class MixinGuiLCConfigPreviewBudget {
-
-    /* GuiLCConfig's inherited Screen override is m_88315_ in the shipped
-       Lost Cities 7.5.x production jar. */
     @Inject(method = "m_88315_", at = @At("HEAD"))
     private void lc2h$beginPreviewFrame(GuiGraphics graphics,
                                         int mouseX,

@@ -10,7 +10,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class LostCitiesCacheBudgetManager {
-
     public interface Evictor {
         boolean evict(Object key);
     }
@@ -53,10 +52,7 @@ public final class LostCitiesCacheBudgetManager {
         if (group == null || key == null) {
             return;
         }
-        /* Replacing an existing cache value does not change the budget. The
-         * old path still took a wall clock sample and ran both global budget
-         * checks for every replacement. CitySphere alone can replace the same
-         * entries tens of thousands of times during one spawn burst. */
+
         if (!inserted) {
             if (TOUCH_ON_ACCESS) {
                 group.recordAccess(key);
@@ -212,8 +208,7 @@ public final class LostCitiesCacheBudgetManager {
         private final ConcurrentLinkedDeque<Object> order = new ConcurrentLinkedDeque<>();
         private final AtomicLong orderSize = new AtomicLong(0);
         private final AtomicLong accessCount = new AtomicLong(0);
-        private final ConcurrentHashMap<Object, Integer> sizes = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<Object, Long> lastAccess = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Object, EntryMetadata> metadata = new ConcurrentHashMap<>();
 
         private CacheGroup(String name, long defaultEntryBytes, int minRetain, Evictor evictor) {
             this.name = name;
@@ -225,8 +220,7 @@ public final class LostCitiesCacheBudgetManager {
         private void recordPut(Object key, long entryBytes, boolean inserted) {
             long now = System.currentTimeMillis();
             int size = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, entryBytes));
-            sizes.put(key, size);
-            lastAccess.put(key, now);
+            metadata.put(key, new EntryMetadata(size, now));
             order.addFirst(key);
             orderSize.incrementAndGet();
             trimOrder();
@@ -244,19 +238,22 @@ public final class LostCitiesCacheBudgetManager {
         }
 
         private void recordAccessInternal(Object key, long now) {
-            lastAccess.put(key, now);
+            EntryMetadata entry = metadata.get(key);
+            if (entry == null) {
+                return;
+            }
+            entry.lastAccessMs = now;
             order.addFirst(key);
             orderSize.incrementAndGet();
             trimOrder();
         }
 
         private void recordRemove(Object key) {
-            Integer size = sizes.remove(key);
-            lastAccess.remove(key);
-            if (size != null) {
+            EntryMetadata entry = metadata.remove(key);
+            if (entry != null) {
                 entries.decrementAndGet();
-                bytes.addAndGet(-size);
-                TOTAL_BYTES.addAndGet(-size);
+                bytes.addAndGet(-entry.bytes);
+                TOTAL_BYTES.addAndGet(-entry.bytes);
             }
         }
 
@@ -276,8 +273,8 @@ public final class LostCitiesCacheBudgetManager {
                 if (key == null) {
                     return false;
                 }
-                Integer size = sizes.get(key);
-                if (size == null) {
+                EntryMetadata entry = metadata.get(key);
+                if (entry == null) {
                     continue;
                 }
                 boolean removed = false;
@@ -286,20 +283,18 @@ public final class LostCitiesCacheBudgetManager {
                 } catch (Throwable ignored) {
                 }
                 if (removed) {
-                    sizes.remove(key, size);
-                    lastAccess.remove(key);
+                    metadata.remove(key, entry);
                     entries.decrementAndGet();
-                    bytes.addAndGet(-size);
-                    TOTAL_BYTES.addAndGet(-size);
+                    bytes.addAndGet(-entry.bytes);
+                    TOTAL_BYTES.addAndGet(-entry.bytes);
                     return true;
                 }
-                if (!sizes.remove(key, size)) {
+                if (!metadata.remove(key, entry)) {
                     continue;
                 }
-                lastAccess.remove(key);
                 entries.decrementAndGet();
-                bytes.addAndGet(-size);
-                TOTAL_BYTES.addAndGet(-size);
+                bytes.addAndGet(-entry.bytes);
+                TOTAL_BYTES.addAndGet(-entry.bytes);
                 return true;
             }
         }
@@ -314,8 +309,8 @@ public final class LostCitiesCacheBudgetManager {
                 if (key == null) {
                     break;
                 }
-                Long last = lastAccess.get(key);
-                if (last == null || (now - last) <= ttlMs) {
+                EntryMetadata entry = metadata.get(key);
+                if (entry == null || (now - entry.lastAccessMs) <= ttlMs) {
                     break;
                 }
                 if (evictOne()) {
@@ -332,8 +327,7 @@ public final class LostCitiesCacheBudgetManager {
             entries.set(0);
             order.clear();
             orderSize.set(0);
-            sizes.clear();
-            lastAccess.clear();
+            metadata.clear();
             return removed;
         }
 
@@ -369,6 +363,16 @@ public final class LostCitiesCacheBudgetManager {
 
         public String name() {
             return name;
+        }
+
+        private static final class EntryMetadata {
+            private final int bytes;
+            private volatile long lastAccessMs;
+
+            private EntryMetadata(int bytes, long lastAccessMs) {
+                this.bytes = bytes;
+                this.lastAccessMs = lastAccessMs;
+            }
         }
     }
 }

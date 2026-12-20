@@ -3,24 +3,14 @@ package org.admany.lc2h.worldgen.lostcities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class DeferredTreeCaptureContext {
+    private static final ThreadLocal<CaptureSession> ACTIVE = new org.admany.lc2h.util.FastThreadLocal<>();
 
-    private static final ThreadLocal<CaptureSession> ACTIVE = new ThreadLocal<>();
-    /**
-     * Global fast gate for the Level/WorldGenRegion read hooks. Those hooks run
-     * for virtually every worldgen block query, while capture sessions are
-     * rare and normally disabled entirely. Avoid touching ThreadLocal storage
-     * unless at least one thread is actually capturing a tree.
-     */
     private static final AtomicInteger ACTIVE_SESSIONS = new AtomicInteger();
 
     private DeferredTreeCaptureContext() {
@@ -49,7 +39,16 @@ public final class DeferredTreeCaptureContext {
         private final long seed;
         private final CaptureSource source;
         private final int baseY;
-        private final Map<Long, DeferredTreeQueue.CapturedBlock> blocks = new LinkedHashMap<>();
+        private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap index = newIndex();
+        private long[] keys = new long[128];
+        private net.minecraft.world.level.block.state.BlockState[] states = new net.minecraft.world.level.block.state.BlockState[128];
+        private int count;
+
+        private static it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap newIndex() {
+            it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap map = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(256);
+            map.defaultReturnValue(-1);
+            return map;
+        }
 
         private CaptureSession(BlockPos origin, ResourceKey<Level> dim, long seed, CaptureSource source) {
             this.origin = origin;
@@ -83,26 +82,25 @@ public final class DeferredTreeCaptureContext {
         return ACTIVE_SESSIONS.get() != 0 && ACTIVE.get() != null;
     }
 
-    public static CaptureSource currentSource() {
-        CaptureSession session = ACTIVE.get();
-        return session == null ? null : session.source;
-    }
-
     public static void capture(BlockPos pos, BlockState state) {
         CaptureSession session = ACTIVE.get();
         if (session == null || pos == null || state == null) {
             return;
         }
-        session.blocks.put(pos.asLong(), new DeferredTreeQueue.CapturedBlock(pos.immutable(), state));
-    }
-
-    public static BlockState getCapturedState(BlockPos pos) {
-        CaptureSession session = ACTIVE.get();
-        if (session == null || pos == null) {
-            return null;
+        long key = pos.asLong();
+        int existing = session.index.get(key);
+        if (existing >= 0) {
+            session.states[existing] = state;
+            return;
         }
-        DeferredTreeQueue.CapturedBlock captured = session.blocks.get(pos.asLong());
-        return captured == null ? null : captured.state();
+        if (session.count == session.keys.length) {
+            int grown = session.count << 1;
+            session.keys = java.util.Arrays.copyOf(session.keys, grown);
+            session.states = java.util.Arrays.copyOf(session.states, grown);
+        }
+        session.keys[session.count] = key;
+        session.states[session.count] = state;
+        session.index.put(key, session.count++);
     }
 
     public static BlockState getVirtualState(BlockPos pos, BlockState actual) {
@@ -111,11 +109,8 @@ public final class DeferredTreeCaptureContext {
             return actual;
         }
 
-        DeferredTreeQueue.CapturedBlock captured = session.blocks.get(pos.asLong());
-        if (captured != null) {
-            return captured.state();
-        }
-        return actual;
+        int slot = session.index.get(pos.asLong());
+        return slot < 0 ? actual : session.states[slot];
     }
 
     public static CapturedTree finish() {
@@ -125,7 +120,7 @@ public final class DeferredTreeCaptureContext {
         }
         ACTIVE.remove();
         ACTIVE_SESSIONS.decrementAndGet();
-        return new CapturedTree(session.origin, session.dim, session.seed, session.source, new ArrayList<>(session.blocks.values()));
+        return new CapturedTree(session.origin, session.dim, session.seed, session.source, CompactBlocks.of(session.keys, session.states, session.count));
     }
 
     public static void clear() {
@@ -135,14 +130,6 @@ public final class DeferredTreeCaptureContext {
         }
     }
 
-    /**
-     * A capture is only valid for the TreeFeature/compat invocation that created
-     * it.  Vanilla biome decoration invokes each placed feature as a separate
-     * top-level call, so an active session at the start of the next call can
-     * only be a capture whose owner did not reach its normal RETURN hook.
-     *
-     * @return {@code true} when a stale session was discarded
-     */
     public static boolean discardStalePlacedFeatureCapture() {
         if (ACTIVE.get() == null) {
             return false;

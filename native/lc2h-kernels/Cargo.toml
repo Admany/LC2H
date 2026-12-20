@@ -1,0 +1,17 @@
+[package]
+name = "lc2h_kernels"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# No dependencies on purpose: JNI is declared by hand (src/jni.rs), nothing is fetched from crates.io.
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

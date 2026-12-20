@@ -22,14 +22,11 @@ import static mcjty.lostcities.setup.Registration.LOSTCITY;
 
 @Mixin(value = ForgeEventHandlers.class, remap = false)
 public abstract class MixinForgeEventHandlersBedFix {
-
     @Shadow
     private boolean isValidSpawnBed(Level world, BlockPos pos) {
         throw new IllegalStateException("Shadowed");
     }
 
-/** Keeps the Lost Cities bed search inside the destination world's height range
- * and finds the fallback floor in the correct dimension. */
     @Overwrite
     private BlockPos findLocation(BlockPos bedLocation, ServerLevel destWorld) {
         BlockPos top = bedLocation.above(5);
@@ -39,14 +36,12 @@ public abstract class MixinForgeEventHandlersBedFix {
             location = location.below();
         }
         if (location.getY() <= minY || destWorld.isEmptyBlock(location.below())) {
-            // No solid surface at the bed coordinates. Use the destination heightmap.
             BlockPos surface = destWorld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bedLocation);
             return surface.above();
         }
         return location.above(1);
     }
 
-    /** Defers dimension changes until the sleep event has finished dispatching. */
     @Overwrite
     public void onPlayerSleepInBedEvent(PlayerSleepInBedEvent event) {
         Level world = event.getEntity().getCommandSenderWorld();
@@ -65,12 +60,10 @@ public abstract class MixinForgeEventHandlersBedFix {
             return;
         }
 
-        // Cancel the sleep action before deferring so the client never enters the sleep state.
         event.setResult(Player.BedSleepingProblem.OTHER_PROBLEM);
 
         final boolean toLostCityDim = (world.dimension() != Registration.DIMENSION);
         server.execute(() -> {
-            // Re-validate player is still online.
             if (!serverPlayer.isAlive() || serverPlayer.hasDisconnected()) {
                 return;
             }

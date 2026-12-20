@@ -14,7 +14,6 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.ServerLevelAccessor;
 import org.admany.lc2h.dev.diagnostics.CriticalMixinHookValidator;
 import org.admany.lc2h.dev.debug.WorldParityObservedChunkTracker;
-import org.admany.lc2h.runtime.Lc2hRuntimeModes;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
 import org.admany.lc2h.worldgen.lostcities.LostCityFeatureGuards;
 import org.admany.lc2h.worldgen.lostcities.LostCityGenerationHotPath;
@@ -104,7 +103,7 @@ public class MixinLostCityFeature {
                 coord, Thread.currentThread().getName());
         }
 
-        if (AsyncChunkWarmup.shouldWarmupFromCurrentThread()
+        if (AsyncChunkWarmup.shouldWarmupFromCurrentThread(level)
             && AsyncChunkWarmup.shouldAcceptPreschedule()
             && !AsyncChunkWarmup.isPreScheduled(coord)) {
             AsyncChunkWarmup.preSchedule(provider, coord);
@@ -152,13 +151,14 @@ public class MixinLostCityFeature {
         final int cx = chunk.getPos().x;
         final int cz = chunk.getPos().z;
 
-        LostCitiesGenerationLocks.withChunkStripeLock(dim, cx, cz,
-            () -> LostCityGenerationRegionContext.with(region,
-                () -> LostCityGenerationHotPath.run(() -> feature.generate(region, chunk))));
+        LostCityGenerationHotPath.run(() ->
+            LostCitiesGenerationLocks.withChunkStripeLock(dim, cx, cz,
+                () -> LostCityGenerationRegionContext.with(region,
+                    () -> feature.generate(region, chunk))));
     }
 
     @Redirect(
-            method = "lambda$place$0(Lnet/minecraft/server/level/WorldGenRegion;Lmcjty/lostcities/worldgen/IDimensionInfo;)Z",
+            method = "lambda$place$0",
             at = @At(
                     value = "INVOKE",
                     target = "Lmcjty/lostcities/worldgen/IDimensionInfo;getFeature()Lmcjty/lostcities/worldgen/LostCityTerrainFeature;",
@@ -175,7 +175,7 @@ public class MixinLostCityFeature {
     }
 
     @Redirect(
-            method = "lambda$place$0(Lnet/minecraft/server/level/WorldGenRegion;Lmcjty/lostcities/worldgen/IDimensionInfo;)Z",
+            method = "lambda$place$0",
             at = @At(
                     value = "INVOKE",
                     target = "Lmcjty/lostcities/worldgen/LostCityTerrainFeature;generate(Lnet/minecraft/server/level/WorldGenRegion;Lnet/minecraft/world/level/chunk/ChunkAccess;)V",
@@ -193,9 +193,10 @@ public class MixinLostCityFeature {
         final int cx = chunk.getPos().x;
         final int cz = chunk.getPos().z;
 
-        LostCitiesGenerationLocks.withChunkStripeLock(dim, cx, cz,
-            () -> LostCityGenerationRegionContext.with(region,
-                () -> LostCityGenerationHotPath.run(() -> feature.generate(region, chunk))));
+        LostCityGenerationHotPath.run(() ->
+            LostCitiesGenerationLocks.withChunkStripeLock(dim, cx, cz,
+                () -> LostCityGenerationRegionContext.with(region,
+                    () -> feature.generate(region, chunk))));
     }
     @Inject(method = "place(Lnet/minecraft/world/level/levelgen/feature/FeaturePlaceContext;)Z",
             at = @At("RETURN"), remap = true)

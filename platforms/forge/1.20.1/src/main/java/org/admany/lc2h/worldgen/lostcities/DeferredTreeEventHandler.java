@@ -22,7 +22,6 @@ import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.admany.lc2h.LC2H;
-import org.admany.lc2h.util.chunk.ChunkPostProcessor;
 import org.admany.lc2h.worldgen.apply.ChunkShadowMutationPlan;
 import org.admany.lc2h.worldgen.apply.ShadowBlockMutationApplier;
 import mcjty.lostcities.setup.Registration;
@@ -33,7 +32,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.registries.ForgeRegistries;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Optional;
@@ -43,17 +41,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 @Mod.EventBusSubscriber(modid = LC2H.MODID)
 public final class DeferredTreeEventHandler {
-
     private static final int TREE_CAPTURE_SET_FLAGS = Block.UPDATE_NEIGHBORS | Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+    private static final java.util.concurrent.atomic.AtomicLong REPLAY_NANOS = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong PH_PLAN = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong PH_CHECKS = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong PH_LOOP = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong PH_ENQUEUE = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong REPLAY_COUNT = new java.util.concurrent.atomic.AtomicLong();
     private static final int MAX_READY_ENQUEUES_PER_CHUNK_LOAD = 8;
     private static final int MAX_READY_SWEEP_PROMOTIONS_PER_TICK = Math.max(8,
         Integer.getInteger("lc2h.treeReplay.maxReadySweepPromotionsPerTick", 32));
-    // Keep replay work bounded per tick.
+
     private static final int MAX_REPLAYS_PER_SERVER_TICK = Math.max(1,
         Integer.getInteger("lc2h.treeReplay.maxReplaysPerTick", 6));
     private static final int MAX_REPLAY_BLOCKS_PER_SERVER_TICK = Math.max(128,
         Integer.getInteger("lc2h.treeReplay.maxBlocksPerTick", 4096));
-    // Split large captured trees into small server-thread batches.
+
     private static final int MAX_CAPTURED_TREE_PLAN_BLOCKS = Math.max(32,
         Integer.getInteger("lc2h.treeReplay.maxPlanBlocks", 384));
     private static final int MAX_CAPTURED_TREE_BLOCKS = Math.max(4096,
@@ -71,6 +74,10 @@ public final class DeferredTreeEventHandler {
     private static final AtomicLong CAPTURED_BLOCKS_QUEUED = new AtomicLong();
     private static final AtomicLong LEGACY_REPLAY_EXECUTED = new AtomicLong();
     private static final AtomicLong LEGACY_REPLAY_DISABLED_DROPS = new AtomicLong();
+
+    private static final boolean TREE_STATS = Boolean.getBoolean("lc2h.treeReplay.stats");
+    private static final long TREE_STATS_EVERY = Math.max(1L, Long.getLong("lc2h.treeReplay.statsEvery", 600L));
+    private static long treeStatsTicks;
 
     private DeferredTreeEventHandler() {
     }
@@ -162,6 +169,11 @@ public final class DeferredTreeEventHandler {
         if (event.phase != TickEvent.Phase.END || event.getServer() == null) {
             return;
         }
+        if (TREE_STATS && (++treeStatsTicks % TREE_STATS_EVERY) == 0L) {
+            LC2H.LOGGER.warn("[LC2H] TREE_STATS {} | {} | replays={} replayAvgUs={} planMs={} checksMs={} loopMs={} enqueueMs={}", DeferredTreeQueue.diagnostics(), TreeCapturePolicy.diagnostics(),
+                REPLAY_COUNT.get(), REPLAY_COUNT.get() == 0L ? 0L : REPLAY_NANOS.get() / REPLAY_COUNT.get() / 1000L,
+                PH_PLAN.get() / 1000000L, PH_CHECKS.get() / 1000000L, PH_LOOP.get() / 1000000L, PH_ENQUEUE.get() / 1000000L);
+        }
         if (SERVER_TICK_REPLAY_SUPPRESSIONS.get() > 0) {
             return;
         }
@@ -199,7 +211,12 @@ public final class DeferredTreeEventHandler {
             }
 
             for (DeferredTreeQueue.PendingTree pending : ready) {
+                long replayStart = TREE_STATS ? System.nanoTime() : 0L;
                 int queued = replayTree(level, generator, pending);
+                if (TREE_STATS) {
+                    REPLAY_NANOS.addAndGet(System.nanoTime() - replayStart);
+                    REPLAY_COUNT.incrementAndGet();
+                }
                 replayed++;
                 queuedBlocks += Math.max(0, queued);
                 if (replayed >= maxReplays || queuedBlocks >= maxReplayBlocks) {
@@ -219,7 +236,6 @@ public final class DeferredTreeEventHandler {
             return 0;
         }
         if (!level.isLoaded(pending.pos())) {
-            // Retry later if this position unloaded between readiness check and replay.
             DeferredTreeQueue.requeueAndRelease(pending);
             return 0;
         }
@@ -271,7 +287,13 @@ public final class DeferredTreeEventHandler {
     }
 
     private static int applyCapturedTree(ServerLevel level, DeferredTreeQueue.PendingTree pending) {
-        CapturedTreeReplayPlan replayPlan = CapturedTreeReplayPlan.from(pending);
+        List<DeferredTreeQueue.CapturedBlock> blocks = pending.blocks();
+        if (blocks instanceof CompactBlocks) {
+            blocks = new java.util.ArrayList<>(blocks);
+        }
+        long p0 = System.nanoTime();
+        CapturedTreeReplayPlan replayPlan = CapturedTreeReplayPlan.from(pending, blocks);
+        long p1 = System.nanoTime();
         if (!replayPlan.validShape()) {
             DeferredTreeChunkRetainer.release(pending);
             CAPTURED_TREES_DROPPED_SHAPE.incrementAndGet();
@@ -285,22 +307,22 @@ public final class DeferredTreeEventHandler {
             return 0;
         }
         if (!hasLoadedConflictWindow(level, pending, replayPlan)) {
-            // Wait until every touched chunk is loaded before replaying a tree.
             DeferredTreeQueue.requeueAndRelease(pending);
             TreeCompatTracker.recordFallback(TreeCompatTracker.FallbackReason.UNLOADED_DESTINATION);
             return 0;
         }
-        if (hasConflictingTreeAtTarget(level, pending, replayPlan)
-            || hasProtectedCityConflict(level, pending)) {
+        if (hasConflictingTreeAtTarget(level, pending, replayPlan, blocks)
+            || hasProtectedCityConflict(level, pending, blocks)) {
             DeferredTreeChunkRetainer.release(pending);
             CAPTURED_TREES_DROPPED_OVERLAP.incrementAndGet();
             TreeCompatTracker.recordFallback(TreeCompatTracker.FallbackReason.OVERLAP_REJECTED);
             return 0;
         }
-        // The applier budgets each destination chunk, so a replay can span ticks.
+
+        long p2 = System.nanoTime();
         LinkedHashMap<ChunkCoord, ChunkShadowMutationPlan.Builder> plans = new LinkedHashMap<>();
         int queued = 0;
-        for (DeferredTreeQueue.CapturedBlock block : pending.blocks()) {
+        for (DeferredTreeQueue.CapturedBlock block : blocks) {
             if (block == null || block.pos() == null || block.state() == null) {
                 continue;
             }
@@ -313,6 +335,10 @@ public final class DeferredTreeEventHandler {
             }
         }
 
+        long p3 = System.nanoTime();
+        PH_PLAN.addAndGet(p1 - p0);
+        PH_CHECKS.addAndGet(p2 - p1);
+        PH_LOOP.addAndGet(p3 - p2);
         if (queued == 0) {
             DeferredTreeChunkRetainer.release(pending);
             return 0;
@@ -322,7 +348,6 @@ public final class DeferredTreeEventHandler {
         TreeCompatTracker.recordApplied(pending.source());
         for (ChunkShadowMutationPlan.Builder builder : plans.values()) {
             try {
-                // Queue bounded slices so one large tree cannot monopolize a tick.
                 ChunkShadowMutationPlan plan = builder.build().withoutTransaction();
                 for (int offset = 0; offset < plan.size(); offset += MAX_CAPTURED_TREE_PLAN_BLOCKS) {
                     ShadowBlockMutationApplier.enqueueDeferred(plan.slice(offset, MAX_CAPTURED_TREE_PLAN_BLOCKS));
@@ -331,6 +356,7 @@ public final class DeferredTreeEventHandler {
                 LC2H.LOGGER.debug("[LC2H] Deferred captured tree block queue failed: {}", t.toString());
             }
         }
+        PH_ENQUEUE.addAndGet(System.nanoTime() - p3);
         DeferredTreeChunkRetainer.release(pending);
         return queued;
     }
@@ -349,7 +375,7 @@ public final class DeferredTreeEventHandler {
         if (level == null || pending == null || pending.pos() == null || replayPlan == null) {
             return false;
         }
-        // Recheck the small touched-chunk set before walking every captured block.
+
         long[] touchedChunks = pending.touchedChunks();
         if (touchedChunks == null || touchedChunks.length == 0) {
             return false;
@@ -372,8 +398,7 @@ public final class DeferredTreeEventHandler {
 
         boolean plannedLog = isTreeLogLike(planned);
         boolean plannedLeaves = isTreeLeafLike(planned);
-        // Captured logs and leaves are already part of the feature. Only other
-        // blocks need a proximity check to a captured log.
+
         if (!plannedLog && !plannedLeaves && !replayPlan.nearLog(pos, 6, 4)) {
             return false;
         }
@@ -397,12 +422,43 @@ public final class DeferredTreeEventHandler {
             return false;
         }
 
-        // Preserve ordinary terrain in the source chunk. Only protect blocks
-        // owned by a Lost Cities structure.
         return !isLostCityOwnedChunk(level, pos);
     }
 
-    /** Match common wood and foliage names for mods without vanilla tags. */
+    private static final int NAME_LOG = 1;
+    private static final int NAME_LEAF = 2;
+    private static final int NAME_COMPUTED = 4;
+    private static final java.util.Map<net.minecraft.world.level.block.Block, Integer> NAME_FLAGS =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int nameFlags(BlockState state) {
+        net.minecraft.world.level.block.Block block = state.getBlock();
+        Integer cached = NAME_FLAGS.get(block);
+        if (cached != null) {
+            return cached;
+        }
+        String path = registryPath(state);
+        int flags = NAME_COMPUTED;
+        if (path.contains("log")
+            || path.contains("trunk")
+            || path.contains("stem")
+            || path.contains("branch")
+            || path.contains("bark")
+            || path.endsWith("_wood")
+            || path.equals("wood")) {
+            flags |= NAME_LOG;
+        }
+        if (path.contains("leaves")
+            || path.contains("leaf")
+            || path.contains("foliage")
+            || path.contains("needles")
+            || path.contains("frond")) {
+            flags |= NAME_LEAF;
+        }
+        NAME_FLAGS.put(block, flags);
+        return flags;
+    }
+
     private static boolean isTreeLogLike(BlockState state) {
         if (state == null) {
             return false;
@@ -410,14 +466,7 @@ public final class DeferredTreeEventHandler {
         if (state.is(BlockTags.LOGS)) {
             return true;
         }
-        String path = registryPath(state);
-        return path.contains("log")
-            || path.contains("trunk")
-            || path.contains("stem")
-            || path.contains("branch")
-            || path.contains("bark")
-            || path.endsWith("_wood")
-            || path.equals("wood");
+        return (nameFlags(state) & NAME_LOG) != 0;
     }
 
     private static boolean isTreeLeafLike(BlockState state) {
@@ -427,12 +476,7 @@ public final class DeferredTreeEventHandler {
         if (state.is(BlockTags.LEAVES)) {
             return true;
         }
-        String path = registryPath(state);
-        return path.contains("leaves")
-            || path.contains("leaf")
-            || path.contains("foliage")
-            || path.contains("needles")
-            || path.contains("frond");
+        return (nameFlags(state) & NAME_LEAF) != 0;
     }
 
     private static boolean isTreeBlockLike(BlockState state) {
@@ -449,11 +493,12 @@ public final class DeferredTreeEventHandler {
     }
 
     private static boolean hasProtectedCityConflict(ServerLevel level,
-                                                     DeferredTreeQueue.PendingTree pending) {
-        if (level == null || pending == null || pending.blocks() == null) {
+                                                     DeferredTreeQueue.PendingTree pending,
+                                                     List<DeferredTreeQueue.CapturedBlock> blocks) {
+        if (level == null || pending == null || blocks == null) {
             return false;
         }
-        for (DeferredTreeQueue.CapturedBlock block : pending.blocks()) {
+        for (DeferredTreeQueue.CapturedBlock block : blocks) {
             if (block == null || block.pos() == null || block.state() == null
                 || !isTreeLogLike(block.state())) {
                 continue;
@@ -587,11 +632,12 @@ public final class DeferredTreeEventHandler {
 
     private static boolean hasConflictingTreeAtTarget(ServerLevel level,
                                                       DeferredTreeQueue.PendingTree pending,
-                                                      CapturedTreeReplayPlan replayPlan) {
+                                                      CapturedTreeReplayPlan replayPlan,
+                                                      List<DeferredTreeQueue.CapturedBlock> blocks) {
         if (level == null || pending == null || pending.pos() == null || replayPlan == null) {
             return false;
         }
-        for (DeferredTreeQueue.CapturedBlock block : pending.blocks()) {
+        for (DeferredTreeQueue.CapturedBlock block : blocks) {
             if (block == null || block.pos() == null || block.state() == null) {
                 continue;
             }
@@ -605,11 +651,7 @@ public final class DeferredTreeEventHandler {
                 return true;
             }
         }
-        // A second tree's TRUNK sharing our footprint is a real conflict.
-        // Neighboring *foliage* is not: canopies overlap constantly in a
-        // dense forest, and rejecting on that dropped whole legitimate trees
-        // (visible as gaps/stumps near city borders). Restrict the check to
-        // foreign logs intruding into this tree's own trunk column.
+
         BlockPos root = pending.pos();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = root.getX() - 1; x <= root.getX() + 1; x++) {
@@ -631,8 +673,8 @@ public final class DeferredTreeEventHandler {
 
     private static final class CapturedTreeReplayPlan {
         private final BlockPos origin;
-        private final Set<Long> logs;
-        private final Set<Long> captured;
+        private final it.unimi.dsi.fastutil.longs.LongOpenHashSet logs;
+        private final it.unimi.dsi.fastutil.longs.LongOpenHashSet captured;
         private final int blockCount;
         private final int logCount;
         private final int minLogY;
@@ -640,8 +682,8 @@ public final class DeferredTreeEventHandler {
         private final boolean rootLogPresent;
 
         private CapturedTreeReplayPlan(BlockPos origin,
-                                       Set<Long> logs,
-                                       Set<Long> captured,
+                                       it.unimi.dsi.fastutil.longs.LongOpenHashSet logs,
+                                       it.unimi.dsi.fastutil.longs.LongOpenHashSet captured,
                                        int blockCount,
                                        int logCount,
                                        int minLogY,
@@ -657,15 +699,15 @@ public final class DeferredTreeEventHandler {
             this.rootLogPresent = rootLogPresent;
         }
 
-        private static CapturedTreeReplayPlan from(DeferredTreeQueue.PendingTree pending) {
+        private static CapturedTreeReplayPlan from(DeferredTreeQueue.PendingTree pending,
+                                                   List<DeferredTreeQueue.CapturedBlock> blocks) {
             BlockPos origin = pending == null ? null : pending.pos();
-            List<DeferredTreeQueue.CapturedBlock> blocks = pending == null ? null : pending.blocks();
             if (origin == null || blocks == null || blocks.isEmpty()) {
-                return new CapturedTreeReplayPlan(origin, Set.of(), Set.of(), 0, 0, Integer.MAX_VALUE, Integer.MIN_VALUE, false);
+                return new CapturedTreeReplayPlan(origin, new it.unimi.dsi.fastutil.longs.LongOpenHashSet(0), new it.unimi.dsi.fastutil.longs.LongOpenHashSet(0), 0, 0, Integer.MAX_VALUE, Integer.MIN_VALUE, false);
             }
 
-            Set<Long> logs = new HashSet<>();
-            Set<Long> captured = new HashSet<>(blocks.size());
+            it.unimi.dsi.fastutil.longs.LongOpenHashSet logs = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+            it.unimi.dsi.fastutil.longs.LongOpenHashSet captured = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(blocks.size());
             int logCount = 0;
             int minLogY = Integer.MAX_VALUE;
             int maxY = Integer.MIN_VALUE;
@@ -724,20 +766,6 @@ public final class DeferredTreeEventHandler {
             return pos != null && captured.contains(pos.asLong());
         }
 
-        private boolean attachedLog(BlockPos pos) {
-            if (pos == null || !logs.contains(pos.asLong())) {
-                return false;
-            }
-            if (pos.equals(origin) || pos.equals(origin.above())) {
-                return true;
-            }
-            return nearLog(pos, 1, 1);
-        }
-
-        private boolean attachedLeaf(BlockPos pos) {
-            return nearLog(pos, 6, 4);
-        }
-
         private boolean nearLog(BlockPos pos, int horizontalRadius, int verticalRadius) {
             if (pos == null || logs.isEmpty()) {
                 return false;
@@ -763,7 +791,6 @@ public final class DeferredTreeEventHandler {
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) {
-            org.admany.lc2h.worldgen.gpu.TerrainCorrectionGpuPipeline.clearRegions();
             DeferredTreeQueue.flushToDisk(level);
             DeferredTreeQueue.clearDimension(level);
             LostCityTodoTreeGuard.clearDimension(level);
@@ -784,7 +811,6 @@ public final class DeferredTreeEventHandler {
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        org.admany.lc2h.worldgen.gpu.TerrainCorrectionGpuPipeline.clearRegions();
         DeferredTreeQueue.clearAll();
         LostCityTodoTreeGuard.clearAll();
     }

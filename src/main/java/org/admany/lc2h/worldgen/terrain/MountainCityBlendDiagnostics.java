@@ -6,10 +6,7 @@ import net.minecraft.world.level.Level;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Runtime counters for the density blender. Kept outside the mixin so the
- * diagnostics command can read them before transformation. */
 public final class MountainCityBlendDiagnostics {
-
     private static final AtomicLong SEEN = new AtomicLong();
     private static final AtomicLong NO_PROVIDER = new AtomicLong();
     private static final AtomicLong NO_PROFILE = new AtomicLong();
@@ -47,12 +44,9 @@ public final class MountainCityBlendDiagnostics {
     private static final AtomicLong GATE_NO_REGION = new AtomicLong();
     private static final AtomicLong GATE_FAILURES = new AtomicLong();
 
-    /** The decision recorded at generation time. A later warm-cache lookup is not
-     * a substitute for this value. */
     public record GenerationOutcome(String summary, double centreShift) {
     }
 
-    /** Per-target evidence for the chunk that actually entered fillFromNoise. */
     public record ChunkTraceSnapshot(
         long gateSeen,
         long gateAlreadyActive,
@@ -143,7 +137,6 @@ public final class MountainCityBlendDiagnostics {
         return raced == null ? created : raced;
     }
 
-    /** Records the actual target chunk, rather than a Blender region centre. */
     public static void gateSeen(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
         ChunkTraceState state = trace(dimension, chunkX, chunkZ);
         if (state == null) {
@@ -175,7 +168,6 @@ public final class MountainCityBlendDiagnostics {
         state.touch();
     }
 
-    /** Records whether the immutable field had positive demand for the target. */
     public static void targetPlan(ResourceKey<Level> dimension,
                                   int chunkX,
                                   int chunkZ,
@@ -208,7 +200,6 @@ public final class MountainCityBlendDiagnostics {
         state.touch();
     }
 
-    /** Record the first positive NoiseChunk transform for the owning chunk. */
     public static void noiseTransform(ResourceKey<Level> dimension,
                                       int chunkX,
                                       int chunkZ,
@@ -230,7 +221,6 @@ public final class MountainCityBlendDiagnostics {
         return state == null ? null : state.snapshot();
     }
 
-    /** Outcome recorded when this chunk was generated, or null if never seen. */
     public static String recordedOutcome(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
         GenerationOutcome outcome = CHUNK_OUTCOMES.get(key(dimension, chunkX, chunkZ));
         return outcome == null ? null : outcome.summary();
@@ -240,7 +230,6 @@ public final class MountainCityBlendDiagnostics {
         return CHUNK_OUTCOMES.get(key(dimension, chunkX, chunkZ));
     }
 
-    /** Drops generation outcomes with the world-scoped terrain state. */
     public static void clearLifecycleState() {
         CHUNK_OUTCOMES.clear();
         CHUNK_TRACES.clear();
@@ -316,46 +305,9 @@ public final class MountainCityBlendDiagnostics {
 
     public static void gateFailure() { GATE_FAILURES.incrementAndGet(); }
 
-    public static void noiseShaped(int columns, int removedBlocks) {
-        if (columns <= 0 || removedBlocks <= 0) {
-            return;
-        }
-        NOISE_SHAPED_CHUNKS.incrementAndGet();
-        NOISE_SHAPED_COLUMNS.addAndGet(columns);
-        NOISE_REMOVED_BLOCKS.addAndGet(removedBlocks);
-    }
-
-    public static void noiseShapeAttempted(int candidateColumns) {
-        NOISE_SHAPE_ATTEMPTS.incrementAndGet();
-        NOISE_SHAPE_CANDIDATES.addAndGet(Math.max(0, candidateColumns));
-    }
-
-    public static void naturalCorrectionSkip() {
-        NATURAL_CORRECTION_SKIPS.incrementAndGet();
-    }
-
     public static void mountainCorrectionSkip() {
         MOUNTAIN_CORRECTION_SKIPS.incrementAndGet();
         NATURAL_CORRECTION_SKIPS.incrementAndGet();
-    }
-
-    /** Record why the native Lost Cities correction was kept. */
-    public static void mountainCorrectionVeto(String reason) {
-        if (reason == null) {
-            return;
-        }
-        switch (reason) {
-            case "noInfo" -> CORRECTION_VETO_NO_INFO.incrementAndGet();
-            case "directStructure" -> CORRECTION_VETO_DIRECT_STRUCTURE.incrementAndGet();
-            case "outsideBuilding" -> CORRECTION_VETO_OUTSIDE_BUILDING.incrementAndGet();
-            case "highway" -> CORRECTION_VETO_HIGHWAY.incrementAndGet();
-            case "rail" -> CORRECTION_VETO_RAIL.incrementAndGet();
-            case "noHeightmap" -> CORRECTION_VETO_NO_HEIGHTMAP.incrementAndGet();
-            case "noTarget" -> CORRECTION_VETO_NO_TARGET.incrementAndGet();
-            case "cityClearance" -> CORRECTION_VETO_CITY_CLEARANCE.incrementAndGet();
-            default -> {
-            }
-        }
     }
 
     public static String diagnostics() {

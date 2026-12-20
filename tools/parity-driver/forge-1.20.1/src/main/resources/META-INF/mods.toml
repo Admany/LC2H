@@ -1,0 +1,9 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="BRSSLA V2.0.0"
+
+[[mods]]
+modId="lc2hparity"
+version="1.0.0"
+displayName="LC2H parity driver (dev tool)"
+description="Generates a fixed square in a fixed order for LC2H parity / throughput runs, then stops the server. Dev tool only."

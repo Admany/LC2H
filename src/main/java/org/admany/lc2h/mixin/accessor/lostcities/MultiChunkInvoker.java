@@ -8,7 +8,6 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(value = MultiChunk.class, remap = false)
 public interface MultiChunkInvoker {
-
     @Invoker("calculateBuildings")
     MultiChunk lc2h$calculateBuildings(IDimensionInfo provider);
 

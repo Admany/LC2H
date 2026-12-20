@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 @Mixin(value = LostCityTerrainFeature.class, remap = false)
 public abstract class MixinLostCityTerrainFeatureLootSafety {
-
     @Unique
     private static final AtomicLong LC2H_LOOT_ERROR_LOG_NS = new AtomicLong(0L);
 
@@ -29,7 +28,7 @@ public abstract class MixinLostCityTerrainFeatureLootSafety {
     private static final long LC2H_LOOT_ERROR_LOG_INTERVAL_NS = TimeUnit.SECONDS.toNanos(5);
 
     @Redirect(
-        method = "lambda$handleLoot$9",
+        method = {"lambda$handleLoot$9", "lambda$handleLoot$10"},
         at = @At(
             value = "INVOKE",
             target = "Lmcjty/lostcities/worldgen/IDimensionInfo;getWorld()Lnet/minecraft/world/level/WorldGenLevel;"
@@ -43,6 +42,20 @@ public abstract class MixinLostCityTerrainFeatureLootSafety {
         return region != null ? region : provider.getWorld();
     }
 
+    @Redirect(
+        method = "generatePart",
+        at = @At(
+            value = "INVOKE",
+            target = "Lmcjty/lostcities/worldgen/IDimensionInfo;getWorld()Lnet/minecraft/world/level/WorldGenLevel;"
+        ),
+        require = 1,
+        remap = false
+    )
+    private WorldGenLevel lc2h$useGenerationRegionForPart(IDimensionInfo provider) {
+        WorldGenLevel region = LostCityGenerationRegionContext.current();
+        return region != null ? region : provider.getWorld();
+    }
+
     @Inject(method = "generateLoot", at = @At("HEAD"), cancellable = true, remap = false)
     private void lc2h$skipLootForDistantLod(
         BuildingInfo info,
@@ -51,9 +64,7 @@ public abstract class MixinLostCityTerrainFeatureLootSafety {
         BuildingInfo.ConditionTodo todo,
         CallbackInfo ci
     ) {
-        // DH's native generator creates transient mimic chunks for LOD data.
-        // Loot block entities are neither rendered nor persisted there.
-        if (org.admany.lc2h.compat.DHCompat.isDistantWorldgenThread()) {
+        if (org.admany.lc2h.compat.DHCompat.isDistantWorldgen(level)) {
             org.admany.lc2h.compat.DHCompat.recordDistantLootSkip();
             ci.cancel();
         }

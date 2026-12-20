@@ -10,7 +10,6 @@ import org.admany.lc2h.worldgen.scope.WorldGenScope;
 import org.admany.quantified.api.QuantifiedAPI;
 
 public final class Lc2hCacheKeys {
-
     public static final int CACHE_SCHEMA_VERSION = WorldGenScope.CACHE_SCHEMA_VERSION;
     private static final String CACHE_ROOT = "lc2h_v4";
     private static final String LC2H_VERSION = implementationVersion(LC2H.class, "dev");

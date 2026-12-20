@@ -21,8 +21,6 @@ import org.admany.lc2h.util.lostcities.MultiChunkCacheAccess;
 import org.admany.lc2h.util.server.ServerRescheduler;
 import org.admany.lc2h.util.server.ServerTickLoad;
 import org.admany.lc2h.worldgen.async.snapshot.MultiChunkSnapshot;
-import org.admany.lc2h.worldgen.gpu.GPUMemoryManager;
-import org.admany.lc2h.worldgen.gpu.CityCenterGpuCache;
 import org.admany.lc2h.worldgen.async.warmup.AsyncChunkWarmup;
 import org.admany.lc2h.dev.diagnostics.ChunkGenTracker;
 import org.admany.lc2h.dev.diagnostics.Lc2hTimingRegistry;
@@ -36,7 +34,6 @@ import org.admany.lc2h.worldgen.kernel.JavaScalarLostCityKernel;
 import org.admany.lc2h.worldgen.kernel.LostCityKernelSignature;
 import org.admany.lc2h.worldgen.kernel.LostCityKernelStage;
 import org.admany.lc2h.worldgen.scope.WorldGenScope;
-import org.admany.quantified.core.common.util.TaskScheduler;
 import org.admany.quantified.core.common.parallel.config.ParallelConfig;
 import org.admany.quantified.core.common.parallel.metrics.ParallelMetrics;
 
@@ -60,14 +57,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 
 public final class AsyncMultiChunkPlanner {
-
-    /*
-     * Native BuildingInfo holds its dimension lock while it can enter Railway.
-     * A background MultiChunk calculation can take Railway first and then enter
-     * BuildingInfo, which is the opposite order and deadlocks worldgen. The
-     * concurrent BuildingInfo replacement owns that paired execution model.
-     * Keep native BuildingInfo free of asynchronous MultiChunk work.
-     */
     private static final boolean ASYNC_PLANNER_ENABLED =
         Boolean.parseBoolean(System.getProperty("lc2h.concurrentBuildingInfo", "false"));
 
@@ -191,13 +180,8 @@ public final class AsyncMultiChunkPlanner {
     }
 
     private static final int MULTICHUNK_PARALLELISM_OVERRIDE = Integer.getInteger("lc2h.multichunk.parallelism", -1);
-    private static final int MULTICHUNK_MAX = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors()));
-    /**
-     * The pending queue deliberately coalesces region plans, so keeping this
-     * limiter at its old fixed two permits silently turned every 32-64 item
-     * batch into a two-item batch. Start with a conservative useful width and
-     * tune from server/load pressure before each queue drain.
-     */
+    private static final int MULTICHUNK_MAX = Math.max(1, Math.min(8, org.admany.lc2h.concurrency.CpuBudget.WORKERS));
+
     private static final AdaptiveConcurrencyLimiter MULTICHUNK_LIMITER = new AdaptiveConcurrencyLimiter(
         Math.min(4, MULTICHUNK_MAX), 1, MULTICHUNK_MAX);
     private static final AtomicLong LAST_MULTICHUNK_TUNE_NS = new AtomicLong();
@@ -212,8 +196,6 @@ public final class AsyncMultiChunkPlanner {
         Integer.getInteger("lc2h.multichunk.cacheMinRetain", 192));
     private static final LostCitiesCacheBudgetManager.CacheGroup MULTICHUNK_BUDGET =
         LostCitiesCacheBudgetManager.register("lc_multichunk", 4096, MULTICHUNK_MIN_RETAIN, MultiChunkCacheAccess::remove);
-
-    public static final ConcurrentHashMap<ChunkCoord, float[]> GPU_DATA_CACHE = new ConcurrentHashMap<>();
 
     private static final ConcurrentLinkedQueue<PendingEntry> PENDING = new ConcurrentLinkedQueue<>();
     private static final AtomicInteger PENDING_SIZE = new AtomicInteger();
@@ -290,12 +272,6 @@ public final class AsyncMultiChunkPlanner {
         return null;
     }
 
-    /**
-     * Claims a native synchronous calculation after a non-blocking prepared lookup missed.
-     * The Lost Cities entry point is synchronized, so scheduling a new async calculation
-     * from that entry point only duplicates the native calculation that must happen now.
-     * Explicit look-ahead warmups still use {@link #ensureScheduled(IDimensionInfo, ChunkCoord)}.
-     */
     public static MultiChunk claimSynchronousFallback(IDimensionInfo provider, ChunkCoord coord) {
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(coord, "coord");
@@ -402,11 +378,6 @@ public final class AsyncMultiChunkPlanner {
             integrateResult(provider, multiCoord, recent, ServerRescheduler::runOnServer);
             return;
         }
-
-        // This method is called by normal BuildingInfo lookups too. Starting a
-        // calculation here races the synchronized MultiChunk#getOrCreate call and
-        // used to execute the same exact planner twice. Only explicit warmup APIs
-        // are allowed to create a new plan.
     }
 
     public static void ensureScheduled(IDimensionInfo provider, ChunkCoord coord) {
@@ -510,10 +481,6 @@ public final class AsyncMultiChunkPlanner {
         return PLANNED.size();
     }
 
-    public static int getGpuDataCacheSize() {
-        return GPU_DATA_CACHE.size();
-    }
-
     public static MultichunkTelemetrySnapshot telemetrySnapshot() {
         return new MultichunkTelemetrySnapshot(
             TELEMETRY_SCHEDULED.sum(),
@@ -546,12 +513,6 @@ public final class AsyncMultiChunkPlanner {
         return telemetrySnapshot().summary();
     }
 
-    public static void flushPendingBatches() {
-        if (PENDING_SIZE.get() > 0) {
-            submitBatch();
-        }
-    }
-
     public static void shutdown() {
         try {
             LC2H.LOGGER.info("AsyncMultiChunkPlanner: Shutting down warmup executor");
@@ -570,7 +531,6 @@ public final class AsyncMultiChunkPlanner {
             LAST_WARM_RETRY_MS.set(0L);
             RECENT_MULTI.clear();
             RECENT_MULTI_ORDER.clear();
-            GPU_DATA_CACHE.clear();
             if (MULTICHUNK_PRECOMPUTE_POOL != null) {
                 MULTICHUNK_PRECOMPUTE_POOL.shutdownNow();
             }
@@ -614,14 +574,6 @@ public final class AsyncMultiChunkPlanner {
         }
     }
 
-    /**
-     * Schedules an aligned square of Lost Cities multichunk plans through the
-     * normal bounded queue.  This is intentionally expressed in multichunk
-     * coordinates, not arbitrary chunk radius: a 5x5 chunk warmup cell cannot
-     * cover even one complete 16x16 Lost Cities layout, while an aligned window
-     * creates reusable, cache-keyed planning products without touching world
-     * state or performing a blocking world lookup.
-     */
     public static void preScheduleWindow(IDimensionInfo provider, ChunkCoord coord, int requestedSide) {
         if (!ASYNC_PLANNER_ENABLED) {
             return;
@@ -1121,46 +1073,6 @@ public final class AsyncMultiChunkPlanner {
         return future;
     }
 
-    public static MultiChunk computeLegacyForBenchmark(IDimensionInfo provider, ChunkCoord coord) {
-        Objects.requireNonNull(provider, "provider");
-        Objects.requireNonNull(coord, "coord");
-        int areaSize = areaSize(provider);
-        ChunkCoord multiCoord = toMultiCoord(coord, areaSize);
-        PlannerKey plannerKey = plannerKey(provider, multiCoord, areaSize);
-        return computeMultiChunkSync(provider, areaSize, multiCoord);
-    }
-
-    public static MultiChunk computeKernelForBenchmark(IDimensionInfo provider, ChunkCoord coord) {
-        Objects.requireNonNull(provider, "provider");
-        Objects.requireNonNull(coord, "coord");
-        int areaSize = areaSize(provider);
-        ChunkCoord multiCoord = toMultiCoord(coord, areaSize);
-        PlannerKey plannerKey = plannerKey(provider, multiCoord, areaSize);
-        return LostCityDagScheduler.submitMultiChunk(provider, multiCoord, areaSize).join();
-    }
-
-    public static MultiChunk computeDirectKernelForBenchmark(IDimensionInfo provider, ChunkCoord coord) {
-        Objects.requireNonNull(provider, "provider");
-        Objects.requireNonNull(coord, "coord");
-        int areaSize = areaSize(provider);
-        ChunkCoord multiCoord = toMultiCoord(coord, areaSize);
-        PlannerKey plannerKey = plannerKey(provider, multiCoord, areaSize);
-        return LostCityDagScheduler.computeMultiChunkDirect(provider, multiCoord, areaSize);
-    }
-
-    public static List<MultiChunk> computeKernelBatchForBenchmark(IDimensionInfo provider, List<ChunkCoord> coords) {
-        Objects.requireNonNull(provider, "provider");
-        Objects.requireNonNull(coords, "coords");
-        int areaSize = provider.getWorldStyle().getMultiSettings().areasize();
-        ArrayList<ChunkCoord> multiCoords = new ArrayList<>(coords.size());
-        for (ChunkCoord coord : coords) {
-            if (coord != null) {
-                multiCoords.add(toMultiCoord(coord, areaSize));
-            }
-        }
-        return LostCityDagScheduler.submitMultiChunkBatch(provider, multiCoords, areaSize).join();
-    }
-
     private static void submitBatch() {
         long startNs = System.nanoTime();
         List<PendingEntry> drained = drainPending();
@@ -1191,25 +1103,10 @@ public final class AsyncMultiChunkPlanner {
             return;
         }
 
-        ArrayList<CityCenterGpuCache.Request> centerRequests = new ArrayList<>(active.size());
-        for (PendingEntry entry : active) {
-            CityCenterGpuCache.Request request = CityCenterGpuCache.request(
-                entry.provider(), entry.key(), areaSize(entry.provider()));
-            if (request != null) {
-                centerRequests.add(request);
-            }
-        }
-        CompletableFuture<Void> centerFacts = CityCenterGpuCache.prepareBatch(centerRequests);
-        if (!centerFacts.isDone()) {
-            centerFacts.whenComplete((ignored, failure) -> submitPreparedBatch(active, startNs));
-            Lc2hTimingRegistry.record("multichunk.batch_city_center_gpu_deferred", System.nanoTime() - startNs);
-            return;
-        }
         submitPreparedBatch(active, startNs);
     }
 
     private static void submitPreparedBatch(List<PendingEntry> active, long startNs) {
-
         java.util.List<java.util.function.Supplier<MultiChunk>> suppliers = new java.util.ArrayList<>(active.size());
         java.util.List<CompletableFuture<MultiChunk>> futures = new java.util.ArrayList<>(active.size());
         java.util.List<ChunkCoord> keys = new java.util.ArrayList<>(active.size());
@@ -1239,12 +1136,6 @@ public final class AsyncMultiChunkPlanner {
         }
 
         LC2H.LOGGER.debug("Submitting batched multi-chunk compute with " + suppliers.size() + " tasks");
-
-        try {
-            org.admany.lc2h.worldgen.gpu.GPUMemoryManager.continuousCleanup();
-        } catch (Throwable t) {
-            LC2H.LOGGER.debug("Skipped GPU cleanup before batch submit: {}", t.toString());
-        }
 
         if (LostCityDagScheduler.isEnabled() && LostCityDagScheduler.isMultiChunkBatchDagEnabled()) {
             TELEMETRY_KERNEL_BATCHES.increment();
@@ -1276,7 +1167,6 @@ public final class AsyncMultiChunkPlanner {
             .thenAccept(results -> {
                 Lc2hTimingRegistry.record("multichunk.parallel_batch_complete", System.nanoTime() - startNs);
                 scheduleAcceptedIntegration(providers, keys, results, acceptedResults);
-                GPUMemoryManager.continuousCleanup();
             }).exceptionally(t -> {
                 Throwable root = t;
                 while (root instanceof java.util.concurrent.CompletionException && root.getCause() != null) {
@@ -1351,7 +1241,6 @@ public final class AsyncMultiChunkPlanner {
                     }
                     scheduleBatchIntegration(acceptedProviders, acceptedKeys, acceptedResults);
                     try {
-                        GPUMemoryManager.continuousCleanup();
                     } catch (Throwable ignored) {
                     }
                 } finally {
@@ -1418,7 +1307,6 @@ public final class AsyncMultiChunkPlanner {
                         scheduleBatchIntegration(List.of(provider), List.of(key), List.of(result));
                     }
                     try {
-                        GPUMemoryManager.continuousCleanup();
                     } catch (Throwable ignored) {
                     }
                 } finally {
@@ -1518,12 +1406,6 @@ public final class AsyncMultiChunkPlanner {
         return drained;
     }
 
-    /**
-     * Keeps multichunk work region-sized when the server has headroom without
-     * allowing worldgen to consume every worker when the server is already
-     * late. This gate owns admission only. Execution remains on the existing
-     * QAPI/LC2H scheduler and no new executor is introduced here.
-     */
     private static void tuneMultiChunkLimiter() {
         if (MULTICHUNK_PARALLELISM_OVERRIDE > 0) {
             MULTICHUNK_LIMITER.setLimit(MULTICHUNK_PARALLELISM_OVERRIDE);
@@ -1538,7 +1420,7 @@ public final class AsyncMultiChunkPlanner {
         }
 
         int max = Math.max(1, Math.min(MULTICHUNK_MAX,
-            Math.max(2, Runtime.getRuntime().availableProcessors() - 2)));
+            Math.max(2, org.admany.lc2h.concurrency.CpuBudget.WORKERS - 2)));
         double tickMs = ServerTickLoad.getSmoothedTickMs();
         int desired;
         if (tickMs >= 45.0D) {
@@ -1567,8 +1449,6 @@ public final class AsyncMultiChunkPlanner {
                 desired = Math.max(1, desired - 1);
             }
         } catch (Throwable ignored) {
-            // The tick and queue-depth gates above remain sufficient when QAPI
-            // metrics are unavailable during early bootstrap.
         }
         MULTICHUNK_LIMITER.setLimit(desired);
         LAST_MULTICHUNK_LIMIT.set(MULTICHUNK_LIMITER.getLimit());
@@ -1669,10 +1549,6 @@ public final class AsyncMultiChunkPlanner {
                     } catch (Throwable t) {
                         LC2H.LOGGER.debug("Batch integration failed for {}: {}", key, t.getMessage());
                     } finally {
-                        try {
-                            GPUMemoryManager.removeGPUData(key);
-                        } catch (Throwable ignored) {
-                        }
                     }
                 }
                 if (end < total) {
@@ -2014,7 +1890,6 @@ public final class AsyncMultiChunkPlanner {
                     futures.get(i).completeExceptionally(new RuntimeException("Kernel batch result missing for " + keys.get(i)));
                 }
                 scheduleBatchIntegration(acceptedProviders, acceptedKeys, acceptedResults);
-                GPUMemoryManager.continuousCleanup();
             })
             .exceptionally(t -> {
                 Throwable root = t;

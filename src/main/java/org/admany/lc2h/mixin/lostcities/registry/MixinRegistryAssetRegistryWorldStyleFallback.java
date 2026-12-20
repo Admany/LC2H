@@ -6,7 +6,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.CommonLevelAccessor;
-import org.admany.lc2h.log.LCLogger;
+import org.admany.lc2h.util.log.LCLogger;
 import org.admany.lc2h.util.ResourceLocations;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -21,7 +21,6 @@ import java.util.function.Function;
 
 @Mixin(value = mcjty.lostcities.worldgen.lost.cityassets.RegistryAssetRegistry.class, remap = false)
 public abstract class MixinRegistryAssetRegistryWorldStyleFallback {
-
     @Unique
     private static final ResourceLocation LC2H_WORLDSTYLES_REGISTRY_ID = ResourceLocations.of("lostcities", "worldstyles");
 
@@ -96,12 +95,6 @@ public abstract class MixinRegistryAssetRegistryWorldStyleFallback {
                 asset.init(level);
             }
 
-            // Only cache the fallback and emit a warning once the registry has been fully loaded
-            // (indicated by lostcities:standard being present in assets from loadAll()).
-            // If assets is still empty we're in early startup: datapacks may not have loaded yet,
-            // so a registry miss here is a false alarm. Do not cache yet because loadAll() fills it
-            // correctly later. If the asset is still missing after loadAll(), the next call will
-            // hit this branch again, log once, and cache permanently.
             boolean registryLoaded = isWorldStyle
                 ? (assets.containsKey(LC2H_WORLDSTYLE_STANDARD) || assets.containsKey(LC2H_WORLDSTYLE_STANDARD_EVERYWHERE))
                 : (assets.containsKey(LC2H_CITYSTYLE_STANDARD) || assets.containsKey(LC2H_CITYSTYLE_BORDER));

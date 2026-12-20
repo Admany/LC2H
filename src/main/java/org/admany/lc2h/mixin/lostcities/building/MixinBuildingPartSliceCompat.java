@@ -15,7 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = BuildingPart.class, remap = false)
 public abstract class MixinBuildingPartSliceCompat {
-
     @Shadow @Final private String[] slices;
 
     private int lc2h$sliceCount() {

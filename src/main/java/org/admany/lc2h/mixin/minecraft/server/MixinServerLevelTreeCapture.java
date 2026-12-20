@@ -13,12 +13,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-// ServerLevel inherits these methods from Level. Mixing into ServerLevel left
-// direct WorldGenLevel#setBlock dispatches untouched, so structure trees could
-// enter capture and still write straight into the level.
 @Mixin(Level.class)
 public class MixinServerLevelTreeCapture {
-
     private static BlockState lc2h$getLoadedState(ServerLevel level, BlockPos pos) {
         if (level == null || pos == null) {
             return Blocks.AIR.defaultBlockState();

@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "org.admany.lc2h.mixin.lostcities.safety",
+  "plugin": "org.admany.lc2h.mixin.Lc2hMixinConfigPlugin",
+  "compatibilityLevel": "JAVA_13",
+  "mixins": [
+    "MixinChunkDriverSectionCache",
+    "MixinChunkDriverNeighborPos"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "refmap": "mixins.lc2h.refmap.json"
+}

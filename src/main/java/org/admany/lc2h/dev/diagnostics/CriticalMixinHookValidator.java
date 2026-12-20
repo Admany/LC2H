@@ -178,7 +178,6 @@ public final class CriticalMixinHookValidator {
         }
     }
 
-    /** Accept mapped and runtime names in hook diagnostics. */
     private static boolean isNamedTarget(Method method, String mappedName) {
         if (method.getName().equals(mappedName)) {
             return true;

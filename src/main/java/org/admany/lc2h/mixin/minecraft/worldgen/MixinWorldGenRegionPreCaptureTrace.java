@@ -10,7 +10,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Installed only for an explicitly enabled pre-capture trace run. */
 @Mixin(WorldGenRegion.class)
 public final class MixinWorldGenRegionPreCaptureTrace {
     private static final ThreadLocal<BlockState> LC2H_TRACE_OLD_STATE = new ThreadLocal<>();

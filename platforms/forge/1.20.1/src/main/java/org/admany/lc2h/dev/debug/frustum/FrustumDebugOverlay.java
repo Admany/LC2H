@@ -22,7 +22,6 @@ import java.lang.reflect.Method;
 @OnlyIn(Dist.CLIENT)
 @Mod.EventBusSubscriber(modid = LC2H.MODID, value = Dist.CLIENT)
 public final class FrustumDebugOverlay {
-
     private static volatile FrustumDebugState STATE = new FrustumDebugState(false, null);
 
     private FrustumDebugOverlay() {
